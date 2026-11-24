@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+*.sqlite
+*.sqlite-*
+server.log
+.env
+.dev.vars
+*.zip
+/*.png
+*.log

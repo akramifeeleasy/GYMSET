@@ -1,0 +1,16 @@
+{
+  "name": "gymset",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "description": "جیم‌ست — اپلیکیشن مدیریت باشگاه با سرور و دیتابیس مشترک",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "start": "wrangler dev --port 8787",
+    "test": "node scripts/test-flow.mjs",
+    "db:local": "wrangler d1 execute gymset-db --local --command \"SELECT id, name, role, phone FROM users\""
+  },
+  "devDependencies": {
+    "wrangler": "^4.42.0"
+  }
+}
