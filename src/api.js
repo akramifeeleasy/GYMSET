@@ -79,6 +79,14 @@ const SCHEMA = [
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS athlete_plans (
+    athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    coach_id INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (athlete_id, kind)
+  )`,
 ];
 
 const SESSION_COOKIE = 'gymset_sid';
@@ -1041,7 +1049,15 @@ async function coachOverview(request, db) {
     .prepare(
       `SELECT u.id, u.name, u.phone,
               (SELECT c.name FROM enrollments e JOIN classes c ON c.id = e.class_id
-                WHERE e.athlete_id = u.id AND c.coach_id = ? ORDER BY e.id DESC LIMIT 1) AS class_name
+                WHERE e.athlete_id = u.id AND c.coach_id = ? ORDER BY e.id DESC LIMIT 1) AS class_name,
+              (SELECT p.body FROM athlete_plans p
+                WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_body,
+              (SELECT p.body FROM athlete_plans p
+                WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_body,
+              (SELECT p.updated_at FROM athlete_plans p
+                WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_updated,
+              (SELECT p.updated_at FROM athlete_plans p
+                WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_updated
        FROM users u
        WHERE u.role = 'athlete' AND u.gym_id = ?
          AND EXISTS (SELECT 1 FROM enrollments e JOIN classes c ON c.id = e.class_id
@@ -1064,6 +1080,60 @@ async function coachOverview(request, db) {
     athletes: athletes.results || [],
     requests: requests.results || [],
   });
+}
+
+// برنامهٔ تمرین/تغذیهٔ ورزشکار؛ هر ورزشکار برای هر نوع فقط یک برنامهٔ فعال دارد
+const PLAN_KINDS = { training: 'برنامهٔ تمرین', nutrition: 'برنامهٔ تغذیه' };
+
+// ورزشکاری که در یکی از کلاس‌های همین مربی ثبت‌نام است
+async function coachAthlete(db, user, athleteId) {
+  const athlete = await db
+    .prepare('SELECT id, name, phone, role, gym_id FROM users WHERE id = ?')
+    .bind(athleteId)
+    .first();
+  if (!athlete || athlete.gym_id !== user.gym_id) throw new HttpError(404, 'ورزشکار پیدا نشد');
+  if (athlete.role !== 'athlete') throw new HttpError(400, 'این کاربر ورزشکار نیست');
+  const link = await db
+    .prepare(
+      `SELECT 1 AS ok FROM enrollments e JOIN classes c ON c.id = e.class_id
+       WHERE e.athlete_id = ? AND c.coach_id = ? LIMIT 1`,
+    )
+    .bind(athleteId, user.id)
+    .first();
+  if (!link) throw new HttpError(403, 'این ورزشکار در کلاس‌های شما نیست');
+  return athlete;
+}
+
+async function saveAthletePlan(request, db, athleteId, kind) {
+  const user = await requireUser(request, db, 'coach');
+  if (!PLAN_KINDS[kind]) throw new HttpError(404, 'نوع برنامه نامعتبر است');
+  const athlete = await coachAthlete(db, user, Number(athleteId));
+  const body = await readBody(request);
+
+  // متن تایپی؛ خط‌های خالی اضافه حذف می‌شوند ولی شکستن خط‌ها حفظ می‌شود
+  const value = String(body.body ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (value.length > 20000) throw new HttpError(400, 'متن برنامه بیش از حد طولانی است (حداکثر ۲۰۰۰۰ نویسه)');
+
+  if (!value) {
+    await db.prepare('DELETE FROM athlete_plans WHERE athlete_id = ? AND kind = ?').bind(athlete.id, kind).run();
+    return json({ ok: true, cleared: true, athleteId: athlete.id, kind });
+  }
+
+  const updatedAt = nowIso();
+  await db
+    .prepare(
+      `INSERT INTO athlete_plans (athlete_id, kind, body, coach_id, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(athlete_id, kind) DO UPDATE SET
+         body = excluded.body, coach_id = excluded.coach_id, updated_at = excluded.updated_at`,
+    )
+    .bind(athlete.id, kind, value, user.id, updatedAt)
+    .run();
+
+  return json({ ok: true, athleteId: athlete.id, kind, updatedAt });
 }
 
 // نام کلاس را مربی می‌نویسد؛ رشته باید یکی از رشته‌های تعریف‌شدهٔ مدیر باشگاه باشد
@@ -1303,12 +1373,28 @@ async function athleteOverview(request, db) {
     .bind(user.id, user.gym_id)
     .all();
 
+  // برنامه‌های تایپی مربی برای همین ورزشکار (تمرین و تغذیه، جداگانه)
+  const planRows = await db
+    .prepare(
+      `SELECT p.kind, p.body, p.updated_at, u.name AS coach_name
+       FROM athlete_plans p LEFT JOIN users u ON u.id = p.coach_id
+       WHERE p.athlete_id = ?`,
+    )
+    .bind(user.id)
+    .all();
+  const plans = { training: null, nutrition: null };
+  for (const row of planRows.results || []) {
+    if (!PLAN_KINDS[row.kind]) continue;
+    plans[row.kind] = { body: row.body, updatedAt: row.updated_at, coachName: row.coach_name || '' };
+  }
+
   return json({
     myClasses,
     currentClass: myClasses[0] || null,
     availableClasses: available,
     coaches,
     requests: requests.results || [],
+    plans,
   });
 }
 
@@ -1476,6 +1562,11 @@ export function createApp(getDb) {
 
       const decisionMatch = path.match(/^\/coach\/requests\/(\d+)\/decision$/);
       if (method === 'POST' && decisionMatch) return await decideRequest(request, db, Number(decisionMatch[1]));
+
+      const planMatch = path.match(/^\/coach\/athletes\/(\d+)\/plans\/(training|nutrition)$/);
+      if ((method === 'PUT' || method === 'PATCH') && planMatch) {
+        return await saveAthletePlan(request, db, Number(planMatch[1]), planMatch[2]);
+      }
 
       if (method === 'GET' && path === '/athlete/overview') return await athleteOverview(request, db);
       if (method === 'POST' && path === '/athlete/enroll') return await athleteEnroll(request, db);

@@ -15,6 +15,8 @@ const state = {
   reg: { role: 'manager' },
   sub: null, // صفحهٔ جزئیات داخل پنل (مثلاً فهرست ورزشکاران مربی)
   classId: null, // کلاس انتخاب‌شدهٔ ورزشکار وقتی چند کلاس دارد
+  planAthlete: null, // ورزشکاری که مربی در حال ثبت برنامهٔ اوست
+  planKind: 'training', // نوع برنامه: training یا nutrition
 };
 
 /* ---------------- helpers ---------------- */
@@ -251,31 +253,91 @@ function subHead(title, meta = '') {
   </div>`;
 }
 
+/* ---------------- ناوبری و دکمهٔ بازگشت دستگاه ---------------- */
+
+// وضعیتی که با هر گام ناوبری در تاریخچهٔ مرورگر ذخیره می‌شود
+function navSnapshot() {
+  return {
+    sub: state.sub,
+    classId: state.classId,
+    planAthlete: state.planAthlete,
+    planKind: state.planKind,
+  };
+}
+
+function applyNav(target) {
+  const s = target && typeof target === 'object' ? target : {};
+  state.sub = s.sub || null;
+  state.classId = s.classId ?? null;
+  state.planAthlete = s.planAthlete ?? null;
+  state.planKind = s.planKind === 'nutrition' ? 'nutrition' : 'training';
+}
+
+// رفتن به یک صفحهٔ داخلی؛ یک گام در تاریخچه ثبت می‌شود تا «بک» گوشی/مرورگر
+// به مرحلهٔ قبل برگردد و از برنامه خارج نشود.
+function goTo(view) {
+  Object.assign(state, view);
+  history.pushState(navSnapshot(), '');
+  if (state.me) renderDashboard();
+  else renderAuth();
+}
+
+function goBack() {
+  if (history.state && typeof history.state === 'object' && 'sub' in history.state) {
+    history.back();
+    return;
+  }
+  state.sub = null;
+  state.classId = null;
+  state.planAthlete = null;
+  history.replaceState(navSnapshot(), '');
+  renderDashboard();
+}
+
+// بستن پنل پروفایل خودش یک گام تاریخچه مصرف می‌کند؛ آن گام نباید صفحه را از نو بسازد
+let skipPop = false;
+
+window.addEventListener('popstate', (event) => {
+  if (skipPop) {
+    skipPop = false;
+    return;
+  }
+  const target = event.state && typeof event.state === 'object' ? event.state : { sub: null };
+  // اگر پنل پروفایل باز است، بازگشت فقط همان را می‌بندد
+  const sheet = document.getElementById('profileSheet');
+  if (sheet && !sheet.hidden && !target.sheet) {
+    sheet.hidden = true;
+    document.body.classList.remove('sheet-open');
+    return;
+  }
+  if (!state.me) {
+    renderAuth();
+    return;
+  }
+  applyNav(target);
+  renderDashboard();
+});
+
 function bindNav(root) {
   root.querySelectorAll('[data-back]').forEach((b) => {
-    b.onclick = () => {
-      state.sub = null;
-      renderDashboard();
-    };
+    b.onclick = () => goBack();
   });
   root.querySelectorAll('[data-goto]').forEach((b) => {
-    b.onclick = () => {
-      state.sub = b.dataset.goto;
-      renderDashboard();
-    };
+    b.onclick = () => goTo({ sub: b.dataset.goto });
   });
   root.querySelectorAll('[data-goto-class]').forEach((b) => {
-    b.onclick = () => {
-      state.classId = Number(b.dataset.class);
-      state.sub = b.dataset.gotoClass;
-      renderDashboard();
-    };
+    b.onclick = () => goTo({ classId: Number(b.dataset.class), sub: b.dataset.gotoClass });
   });
   root.querySelectorAll('[data-class-pick]').forEach((b) => {
-    b.onclick = () => {
-      state.classId = Number(b.dataset.classPick);
-      renderDashboard();
-    };
+    b.onclick = () => goTo({ classId: Number(b.dataset.classPick) });
+  });
+  root.querySelectorAll('[data-plan]').forEach((b) => {
+    b.onclick = () =>
+      goTo({
+        planAthlete: Number(b.dataset.plan),
+        planKind: b.dataset.planKind === 'nutrition' ? 'nutrition' : 'training',
+        sub: 'coach-plan',
+      });
   });
   root.querySelectorAll('[data-scroll]').forEach((b) => {
     b.onclick = () => {
@@ -302,7 +364,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۰۱';
+const APP_VERSION = '۱.۰۳';
 
 function shell(content) {
   const u = state.me.user;
@@ -354,10 +416,16 @@ function bindShell() {
   const openSheet = () => {
     sheet.hidden = false;
     document.body.classList.add('sheet-open');
+    // یک گام تاریخچه تا «بک» گوشی/مرورگر همین پنل را ببندد
+    history.pushState({ ...navSnapshot(), sheet: true }, '');
   };
   const closeSheet = () => {
     sheet.hidden = true;
     document.body.classList.remove('sheet-open');
+    if (history.state && history.state.sheet) {
+      skipPop = true;
+      history.back();
+    }
   };
 
   $('#profileBtn').onclick = openSheet;
@@ -384,12 +452,16 @@ function bindShell() {
       state.me = null;
       state.sub = null;
       state.classId = null;
+      state.planAthlete = null;
       state.tab = 'login';
       closeSheet();
+      history.replaceState({ sub: null }, '');
       renderAuth();
     };
   }
   bindNav(app);
+  // صفحهٔ فعلی در تاریخچه ثبت می‌شود تا مبدأ گام‌های بعدی درست باشد
+  history.replaceState(navSnapshot(), '');
 }
 
 /* ---------------- auth screen ---------------- */
@@ -1067,10 +1139,16 @@ async function renderCoach() {
             ? d.athletes
                 .map(
                   (a) => `
-            <div class="row">
-              <div class="row-main"><b>${esc(a.name)}</b>
-                <span class="sub">${esc(a.class_name || 'بدون کلاس')}</span></div>
-              <div class="row-side"><a class="pill phone" dir="ltr" href="tel:${esc(a.phone)}">${esc(a.phone)}</a></div>
+            <div class="athlete-item">
+              <div class="row">
+                <div class="row-main"><b>${esc(a.name)}</b>
+                  <span class="sub">${esc(a.class_name || 'بدون کلاس')}</span></div>
+                <div class="row-side"><a class="pill phone" dir="ltr" href="tel:${esc(a.phone)}">${esc(a.phone)}</a></div>
+              </div>
+              <div class="actions wrap-actions">
+                <button type="button" class="btn ghost small" data-plan="${a.id}" data-plan-kind="training">برنامهٔ تمرین${a.training_body ? ' ✓' : ''}</button>
+                <button type="button" class="btn ghost small" data-plan="${a.id}" data-plan-kind="nutrition">برنامهٔ تغذیه${a.nutrition_body ? ' ✓' : ''}</button>
+              </div>
             </div>`,
                 )
                 .join('')
@@ -1078,6 +1156,44 @@ async function renderCoach() {
         }
       </section>`);
     bindShell();
+    window.scrollTo({ top: 0 });
+    return;
+  }
+
+  // صفحهٔ «ثبت برنامهٔ تمرین/تغذیه» یک ورزشکار
+  if (state.sub === 'coach-plan') {
+    const athlete = d.athletes.find((a) => String(a.id) === String(state.planAthlete));
+    if (!athlete) {
+      state.sub = 'coach-athletes';
+      return renderCoach();
+    }
+    const kind = state.planKind === 'nutrition' ? 'nutrition' : 'training';
+    const label = kind === 'nutrition' ? 'برنامهٔ تغذیه' : 'برنامهٔ تمرین';
+    const current = (kind === 'nutrition' ? athlete.nutrition_body : athlete.training_body) || '';
+    const updated = kind === 'nutrition' ? athlete.nutrition_updated : athlete.training_updated;
+    const placeholder =
+      kind === 'nutrition'
+        ? 'مثلاً:&#10;صبحانه — نان سنگک، پنیر و گردو&#10;ناهار — مرغ گریل با برنج&#10;میان‌وعده — میوه و ماست&#10;شام — ماهی و سبزیجات' +
+          '&#10;نکته: روزی ۸ لیوان آب و مکمل طبق نظر مربی'
+        : 'مثلاً:&#10;شنبه — سینه و جلو بازو&#10;دوشنبه — پا و شکم';
+    app.innerHTML = shell(`
+      ${subHead(label, `${athlete.name}${athlete.class_name ? ' — ' + athlete.class_name : ''}`)}
+      <section class="panel">
+        <form class="form" id="planForm">
+          <label>متن ${label} برای ${esc(athlete.name)}
+            <textarea id="planBody" rows="14" maxlength="20000" placeholder="${placeholder}">${esc(current)}</textarea>
+          </label>
+          <div class="hint">این متن با همان شکستن خط‌ها در بخش «برنامه‌های من» پنل ورزشکار نمایش داده می‌شود.</div>
+          ${updated ? `<div class="hint">آخرین ذخیره: ${fmtDate(updated)}</div>` : ''}
+          <div class="actions wrap-actions">
+            <button class="btn" type="submit" id="planSave">ذخیرهٔ ${label}</button>
+            <button class="btn ghost" type="button" id="planBack">بازگشت به ورزشکاران من</button>
+          </div>
+          <div class="hint">برای پاک کردن این برنامه، متن را خالی کنید و ذخیره بزنید.</div>
+        </form>
+      </section>`);
+    bindShell();
+    bindPlanForm(athlete, kind);
     window.scrollTo({ top: 0 });
     return;
   }
@@ -1207,6 +1323,39 @@ async function renderCoach() {
     <div class="hint">برای دیدن کلاس‌ها، ورزشکاران و درخواست‌ها روی کاشی هر بخش بزنید.</div>
   `);
   bindShell();
+}
+
+/* ----------------- ثبت برنامهٔ ورزشکار توسط مربی ----------------- */
+
+function bindPlanForm(athlete, kind) {
+  const form = $('#planForm');
+  const bodyEl = $('#planBody');
+  const back = $('#planBack');
+  if (back) {
+    back.onclick = () => goBack();
+  }
+  if (!form) return;
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#planSave');
+    btn.disabled = true;
+    btn.textContent = 'در حال ذخیره…';
+    try {
+      const res = await API(`/coach/athletes/${athlete.id}/plans/${kind}`, {
+        method: 'PUT',
+        body: { body: bodyEl.value },
+      });
+      toast(res.cleared ? 'برنامه پاک شد' : 'برنامه ذخیره شد');
+      state.sub = 'coach-athletes';
+      history.replaceState(navSnapshot(), '');
+      await renderDashboard();
+    } catch (err) {
+      toast(err.message || 'ذخیره نشد', 'bad');
+      btn.disabled = false;
+      btn.textContent = `ذخیرهٔ ${kind === 'nutrition' ? 'برنامهٔ تغذیه' : 'برنامهٔ تمرین'}`;
+    }
+  };
 }
 
 function bindClassForm(d) {
@@ -1468,6 +1617,8 @@ async function renderAthlete() {
   const cc = my.find((c) => String(c.id) === String(state.classId)) || my[0] || null;
   const pendingCount = d.requests.filter((r) => r.status === 'pending').length;
   const pending = pendingCount > 0;
+  const plans = d.plans || {};
+  const planCount = (plans.training ? 1 : 0) + (plans.nutrition ? 1 : 0);
   const totalRemaining = my.reduce((sum, c) => sum + Number(c.remainingSessions ?? c.sessions ?? 0), 0);
   // کلاس‌های قابل جابجایی: فقط کلاس‌های مربی همان کلاس مبدأ
   const transferTargets = cc ? (d.availableClasses || []).filter((k) => String(k.coach_id) === String(cc.coach_id)) : [];
@@ -1640,6 +1791,32 @@ async function renderAthlete() {
     return;
   }
 
+  // صفحهٔ «برنامه‌های من»: برنامهٔ تمرین و برنامهٔ تغذیه، تفکیک‌شده
+  if (state.sub === 'athlete-plans') {
+    const planPanel = (kind, icon, title) => {
+      const item = plans[kind];
+      return `<section class="panel">
+        <div class="panel-head">
+          <h3>${icon} ${title}</h3>
+          ${item ? `<span class="badge ok">${fmtDate(item.updatedAt)}</span>` : '<span class="badge soft">ثبت نشده</span>'}
+        </div>
+        ${
+          item
+            ? `<div class="plan-text">${esc(item.body)}</div>
+               ${item.coachName ? `<div class="hint">مربی: ${esc(item.coachName)}</div>` : ''}`
+            : '<div class="hint block">مربی هنوز برنامه‌ای در این بخش برای شما ثبت نکرده است.</div>'
+        }
+      </section>`;
+    };
+    app.innerHTML = shell(`
+      ${subHead('برنامه‌های من', 'برنامهٔ تمرین و برنامهٔ تغذیه، جداگانه')}
+      ${planPanel('training', '🏋️', 'برنامهٔ تمرین')}
+      ${planPanel('nutrition', '🥗', 'برنامهٔ تغذیه')}`);
+    bindShell();
+    window.scrollTo({ top: 0 });
+    return;
+  }
+
   // صفحهٔ «درخواست‌های من»
   if (state.sub === 'athlete-requests') {
     app.innerHTML = shell(`
@@ -1689,6 +1866,28 @@ async function renderAthlete() {
       <div class="actions wrap-actions">
         <button type="button" class="btn" data-goto="athlete-enroll">ثبت‌نام در کلاس دیگر</button>
         <button type="button" class="btn ghost" data-goto="athlete-requests">درخواست‌ها</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h3>برنامه‌های من</h3>
+        <span class="badge ${planCount === 2 ? 'ok' : planCount ? 'warn' : 'soft'}">${planCount ? `${faNum(planCount)} برنامه` : 'ثبت نشده'}</span>
+      </div>
+      <div class="plan-line">
+        <div>
+          <b>🏋️ برنامهٔ تمرین</b>
+          <span class="sub">${plans.training ? `آخرین به‌روزرسانی: ${fmtDate(plans.training.updatedAt)}` : 'مربی هنوز ثبت نکرده'}</span>
+        </div>
+      </div>
+      <div class="plan-line">
+        <div>
+          <b>🥗 برنامهٔ تغذیه</b>
+          <span class="sub">${plans.nutrition ? `آخرین به‌روزرسانی: ${fmtDate(plans.nutrition.updatedAt)}` : 'مربی هنوز ثبت نکرده'}</span>
+        </div>
+      </div>
+      <div class="actions wrap-actions">
+        <button type="button" class="btn" data-goto="athlete-plans">مشاهدهٔ برنامه‌ها</button>
       </div>
     </section>
   `);

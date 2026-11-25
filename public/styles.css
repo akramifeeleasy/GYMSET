@@ -577,6 +577,29 @@ textarea.note-input { font-size: 13px; }
 
 .class-card { display: flex; flex-direction: column; gap: 5px; }
 .class-card > b { font-size: 17px; }
+
+/* ---------- برنامهٔ تمرین و تغذیه ---------- */
+.athlete-item { border-top: 1px solid var(--border-soft); }
+.athlete-item:first-of-type { border-top: 0; }
+.athlete-item .row { border-top: 0; }
+.athlete-item .actions.wrap-actions { margin: 0 0 10px; }
+
+.plan-line { padding: 8px 0; border-top: 1px solid var(--border-soft); }
+.plan-line:first-of-type { border-top: 0; }
+.plan-line b { display: block; font-size: 14px; }
+.plan-line .sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+.plan-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  line-height: 1.95;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 12px;
+  color: var(--text-soft);
+}
 .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 
 .highlight { border-color: rgba(var(--accent-rgb), 0.35); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.12), 0 16px 40px rgba(0, 0, 0, 0.3); }
