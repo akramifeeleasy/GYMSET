@@ -4,19 +4,30 @@ const toastEl = document.getElementById('toast');
 const WEEKDAYS = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
 const STATUS = {
   pending: { label: 'در انتظار', cls: 'warn' },
+  peer_pending: { label: 'در انتظار قبول هم‌رشته', cls: 'warn' },
+  coach_pending: { label: 'در انتظار مربی', cls: 'warn' },
   approved: { label: 'تأییدشده', cls: 'ok' },
   rejected: { label: 'ردشده', cls: 'bad' },
+  cancelled: { label: 'لغوشده', cls: 'soft' },
+  expired: { label: 'منقضی', cls: 'soft' },
 };
 const ROLE_LABEL = { manager: 'مدیر باشگاه', coach: 'مربی', athlete: 'ورزشکار' };
 
 const state = {
   me: null,
   tab: 'login',
-  reg: { role: 'manager' },
+  reg: { role: 'athlete' }, // در صفحهٔ ثبت‌نام، ورزشکار پیش‌فرض است
   sub: null, // صفحهٔ جزئیات داخل پنل (مثلاً فهرست ورزشکاران مربی)
   classId: null, // کلاس انتخاب‌شدهٔ ورزشکار وقتی چند کلاس دارد
   planAthlete: null, // ورزشکاری که مربی در حال ثبت برنامهٔ اوست
   planKind: 'training', // نوع برنامه: training یا nutrition
+  justRegisteredManager: false, // پیام «رشته‌ها را تعریف کنید» بعد از ثبت‌نام مدیر
+  justRegisteredCoach: false, // پیام «اولین کلاس را بسازید» بعد از ثبت‌نام مربی
+  chatRequest: null, // درخواستی که گفت‌وگویش باز است
+  swapTargetClass: null, // کلاس مقصد (هم‌رشتهٔ همان مربی) در صفحهٔ ساخت تبادل
+  swapSent: null, // شمارهٔ درخواست تازه‌ساخته‌شده برای فرستادن لینک
+  deepLink: null, // لینک اشتراک‌گذاری درخواست تبادل (?r=athlete-ID)
+  payResult: null, // نتیجهٔ بازگشت از درگاه پرداخت (?pay=ID&status=paid|failed)
 };
 
 /* ---------------- helpers ---------------- */
@@ -77,20 +88,29 @@ function fmtDate(value) {
 
 // روز و ساعت‌های کلاس؛ اگر چند روز با یک ساعت باشند یکجا نشان داده می‌شوند
 function classSchedules(c) {
-  const list = Array.isArray(c.schedules) && c.schedules.length ? c.schedules : [{ weekday: c.weekday, time: c.time }];
-  const byTime = new Map();
+  const list = Array.isArray(c.schedules) && c.schedules.length
+    ? c.schedules
+    : [{ weekday: c.weekday, time: c.time, end_time: c.end_time }];
+  const groups = new Map();
   for (const s of list) {
     const time = String(s.time || '');
-    if (!byTime.has(time)) byTime.set(time, []);
-    byTime.get(time).push(WEEKDAYS[Number(s.weekday)] || '');
+    const end = String(s.end_time || '');
+    const key = `${time}|${end}`;
+    if (!groups.has(key)) groups.set(key, { time, end, days: [] });
+    groups.get(key).days.push(WEEKDAYS[Number(s.weekday)] || '');
   }
-  return [...byTime].map(([time, days]) => `${days.join('، ')} ساعت ${time}`).join(' · ');
+  return [...groups.values()]
+    .map((g) => `${g.days.join('، ')} ساعت ${g.time}${g.end ? ' تا ' + g.end : ''}`)
+    .join(' · ');
 }
 
 /* ---------------- تاریخ شمسی (تقویم جلالی) ---------------- */
 
 const J_MONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
 const faNum = (v) => String(v ?? '').replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+
+// مبلغ شهریه به تومان با جداکنندهٔ هزارگان فارسی
+const money = (v) => `${faNum(Number(v || 0).toLocaleString('en-US'))} تومان`;
 const jdiv = (a, b) => ~~(a / b);
 const jmod = (a, b) => a - ~~(a / b) * b;
 
@@ -262,6 +282,9 @@ function navSnapshot() {
     classId: state.classId,
     planAthlete: state.planAthlete,
     planKind: state.planKind,
+    chatRequest: state.chatRequest,
+    swapTargetClass: state.swapTargetClass,
+    swapSent: state.swapSent,
   };
 }
 
@@ -271,6 +294,9 @@ function applyNav(target) {
   state.classId = s.classId ?? null;
   state.planAthlete = s.planAthlete ?? null;
   state.planKind = s.planKind === 'nutrition' ? 'nutrition' : 'training';
+  state.chatRequest = s.chatRequest ?? null;
+  state.swapTargetClass = s.swapTargetClass ?? null;
+  state.swapSent = s.swapSent ?? null;
 }
 
 // رفتن به یک صفحهٔ داخلی؛ یک گام در تاریخچه ثبت می‌شود تا «بک» گوشی/مرورگر
@@ -364,7 +390,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۰۳';
+const APP_VERSION = '۱.۱۲';
 
 function shell(content) {
   const u = state.me.user;
@@ -373,7 +399,10 @@ function shell(content) {
   return `
   <header class="topbar">
     <div class="logo-row"><span class="logo-sm">🏋️</span><b>جیم‌ست</b></div>
-    <button class="avatar-btn" id="profileBtn" aria-label="پروفایل و حساب من">${esc(initial)}</button>
+    <div class="top-actions">
+      <button class="bell" id="bellBtn" type="button" aria-label="اعلان‌ها">🔔<span class="bell-dot" id="bellDot" hidden></span></button>
+      <button class="avatar-btn" id="profileBtn" aria-label="پروفایل و حساب من">${esc(initial)}</button>
+    </div>
   </header>
   <main class="wrap">${content}</main>
 
@@ -392,6 +421,8 @@ function shell(content) {
         <div class="kv-row"><span>شماره موبایل</span><b dir="ltr">${faNum(esc(u.phone))}</b></div>
         <div class="kv-row"><span>باشگاه</span><b>${esc(g.name)}</b></div>
         <div class="kv-row"><span>کد باشگاه</span><b>${esc(g.code)}</b></div>
+        ${g.phone ? `<div class="kv-row"><span>تلفن باشگاه</span><b dir="ltr">${faNum(esc(g.phone))}</b></div>` : ''}
+        ${g.mobile ? `<div class="kv-row"><span>موبایل باشگاه</span><b dir="ltr">${faNum(esc(g.mobile))}</b></div>` : ''}
         <div class="kv-row"><span>نقش</span><b>${ROLE_LABEL[u.role]}</b></div>
       </div>
 
@@ -459,9 +490,29 @@ function bindShell() {
       renderAuth();
     };
   }
+  const bell = $('#bellBtn');
+  if (bell) bell.onclick = () => goTo({ sub: 'notifications' });
+  refreshBell();
   bindNav(app);
   // صفحهٔ فعلی در تاریخچه ثبت می‌شود تا مبدأ گام‌های بعدی درست باشد
   history.replaceState(navSnapshot(), '');
+}
+
+/* اعلان‌های درون‌برنامه‌ای: شمارندهٔ خوانده‌نشده‌ها روی زنگ بالای صفحه */
+let bellTimer = null;
+async function refreshBell() {
+  clearTimeout(bellTimer);
+  try {
+    const d = await API('/notifications');
+    const dot = $('#bellDot');
+    if (dot) {
+      dot.hidden = !d.unread;
+      dot.textContent = d.unread > 9 ? '۹+' : faNum(d.unread);
+    }
+  } catch {
+    /* اعلان نباید بقیهٔ صفحه را متوقف کند */
+  }
+  bellTimer = setTimeout(refreshBell, 45000);
 }
 
 /* ---------------- auth screen ---------------- */
@@ -480,6 +531,11 @@ function renderAuth() {
         <button data-tab="login" class="${state.tab === 'login' ? 'on' : ''}">ورود</button>
         <button data-tab="register" class="${state.tab === 'register' ? 'on' : ''}">ثبت‌نام</button>
       </div>
+      ${
+        state.deepLink
+          ? '<div class="hint block">از لینک یک درخواست تبادل جلسه وارد شده‌اید؛ بعد از ورود مستقیم به همان درخواست می‌روید.</div>'
+          : ''
+      }
       ${state.tab === 'login' ? loginForm() : registerForm()}
     </div>
   </div>`;
@@ -493,6 +549,64 @@ function renderAuth() {
 
   if (state.tab === 'login') bindLogin();
   else bindRegister();
+}
+
+/* اعتبارسنجی لحظه‌ای فیلدهای ثبت‌نام: خطا همان لحظه زیر همان فیلد نشان داده می‌شود */
+const REG_RULES = {
+  fName: (v) => (String(v).trim().length >= 2 ? '' : 'نام را کامل بنویسید (حداقل ۲ نویسه)'),
+  fGymName: (v) => (String(v).trim().length >= 2 ? '' : 'نام باشگاه را بنویسید'),
+  fAddress: (v) => (String(v).trim().length >= 3 ? '' : 'آدرس باشگاه را کامل‌تر بنویسید'),
+  fGymPhone: (v) => {
+    const d = enDigits(v);
+    if (!d) return '';
+    return /^\d{8,13}$/.test(d) ? '' : 'تلفن باشگاه باید ۸ تا ۱۳ رقم باشد';
+  },
+  fGymMobile: (v) => {
+    const d = enDigits(v);
+    if (!d) return '';
+    return /^09\d{9}$/.test(d) ? '' : 'موبایل باشگاه باید با ۰۹ شروع شود و ۱۱ رقم باشد';
+  },
+  fCode: (v) =>
+    /^[A-Za-z0-9]{3,20}$/.test(String(v).trim()) ? '' : 'نام اختصاری باید ۳ تا ۲۰ نویسهٔ انگلیسی یا عدد باشد',
+  fPhone: (v) => (/^09\d{9}$/.test(enDigits(v)) ? '' : 'شماره موبایل باید با ۰۹ شروع شود و ۱۱ رقم باشد'),
+  fPass: (v) => (/^\d{4}$/.test(enDigits(v)) ? '' : 'رمز باید دقیقاً ۴ رقم باشد'),
+};
+
+function bindRegisterValidation(form) {
+  if (!form) return;
+  const errBox = (input) => {
+    let box = input.parentElement.querySelector('.field-err');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'field-err';
+      box.hidden = true;
+      input.parentElement.appendChild(box);
+    }
+    return box;
+  };
+  const validate = (input) => {
+    const rule = REG_RULES[input.id];
+    if (!rule) return true;
+    const msg = rule(input.value);
+    const box = errBox(input);
+    box.textContent = msg;
+    box.hidden = !msg;
+    input.classList.toggle('bad', !!msg);
+    input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+    return !msg;
+  };
+  form.querySelectorAll('input').forEach((input) => {
+    input.addEventListener('blur', () => validate(input));
+    input.addEventListener('input', () => {
+      if (input.classList.contains('bad')) validate(input);
+    });
+  });
+  form._validateAll = () => {
+    const inputs = Array.from(form.querySelectorAll('input'));
+    const bad = inputs.filter((input) => !validate(input))[0];
+    if (bad) bad.focus();
+    return !bad;
+  };
 }
 
 function phonePassFields() {
@@ -535,7 +649,8 @@ function bindLogin() {
       });
       state.me = me;
       toast('خوش آمدید ' + me.user.name);
-      await renderDashboard();
+      consumePayResult();
+      if (!consumeDeepLink()) await renderDashboard();
     } catch (err) {
       toast(err.message, 'err');
       btn.disabled = false;
@@ -544,13 +659,13 @@ function bindLogin() {
 }
 
 function registerForm() {
-  const role = state.reg.role || 'manager';
+  const role = state.reg.role || 'athlete';
   return `
   <div class="roles">
     ${[
-      ['manager', 'مدیر باشگاه'],
-      ['coach', 'مربی'],
       ['athlete', 'ورزشکار'],
+      ['coach', 'مربی'],
+      ['manager', 'مدیر باشگاه'],
     ]
       .map(([key, label]) => `<button type="button" data-role="${key}" class="${role === key ? 'on' : ''}">${label}</button>`)
       .join('')}
@@ -570,8 +685,12 @@ function managerFields() {
       <input id="fGymName" required placeholder="باشگاه جیم‌فیت"></div>
     <div class="field"><label for="fAddress">آدرس باشگاه</label>
       <input id="fAddress" required placeholder="شهر، خیابان، پلاک"></div>
-    <div class="field"><label for="fGymPhone">تلفن باشگاه</label>
-      <input id="fGymPhone" inputmode="tel" required placeholder="02188887777"></div>
+    <div class="field"><label for="fGymPhone">تلفن ثابت باشگاه (اختیاری)</label>
+      <input id="fGymPhone" inputmode="tel" placeholder="02188887777">
+      <div class="hint">اختیاری است؛ در پنل مربی و ورزشکار نمایش داده می‌شود.</div></div>
+    <div class="field"><label for="fGymMobile">موبایل باشگاه (اختیاری)</label>
+      <input id="fGymMobile" inputmode="tel" placeholder="09121234567">
+      <div class="hint">اختیاری است؛ در پنل مربی و ورزشکار نمایش داده می‌شود.</div></div>
     <div class="field"><label for="fCode">نام اختصاری باشگاه (یکتا)</label>
       <input id="fCode" required placeholder="GYMFIT" autocapitalize="characters" style="direction:ltr;text-align:left">
       <div class="hint">مربی‌ها و ورزشکارها با همین کد باشگاه شما را پیدا می‌کنند. به حروف بزرگ/کوچک و فاصله حساس نیست.</div>
@@ -609,18 +728,11 @@ function athleteFields() {
       <input id="fName" required placeholder="مثلاً مهدی احمدی"></div>
     ${phonePassFields()}
     ${gymSearchBlock()}
-    <div class="field">
-      <span class="lbl">انتخاب مربی</span>
-      <div class="results" id="coachOptions"><div class="hint">ابتدا باشگاه را انتخاب کنید.</div></div>
-    </div>
-    <div class="field">
-      <span class="lbl">انتخاب کلاس و ثبت‌نام</span>
-      <div class="results" id="classOptions"><div class="hint">ابتدا مربی را انتخاب کنید.</div></div>
-    </div>`;
+    <div class="hint block">بعد از ساخت حساب، مستقیم به بخش «ثبت نام کلاس» می‌روید و مربی و کلاس را همان‌جا انتخاب می‌کنید.</div>`;
 }
 
 function bindRegister() {
-  const role = state.reg.role || 'manager';
+  const role = state.reg.role || 'athlete';
 
   $$('[data-role]').forEach((b) => {
     b.onclick = () => {
@@ -647,8 +759,15 @@ function bindRegister() {
     };
   }
 
-  $('#regForm').onsubmit = async (e) => {
+  const regForm = $('#regForm');
+  bindRegisterValidation(regForm);
+
+  regForm.onsubmit = async (e) => {
     e.preventDefault();
+    if (regForm._validateAll && !regForm._validateAll()) {
+      toast('فیلدهای مشخص‌شده را اصلاح کنید', 'err');
+      return;
+    }
     const btn = $('#regSubmit');
     btn.disabled = true;
     try {
@@ -661,6 +780,7 @@ function bindRegister() {
             gymName: $('#fGymName').value,
             address: $('#fAddress').value,
             gymPhone: enDigits($('#fGymPhone').value),
+            gymMobile: enDigits($('#fGymMobile') ? $('#fGymMobile').value : ''),
             code: $('#fCode').value,
             phone: enDigits($('#fPhone').value),
             password: enDigits($('#fPass').value),
@@ -680,9 +800,8 @@ function bindRegister() {
           },
         });
       } else {
+        // انتخاب مربی و کلاس از فرم ثبت‌نام حذف شده؛ بعد از ورود در پنل ورزشکار انجام می‌شود
         if (!state.reg.gym) throw new Error('باشگاه خود را از لیست انتخاب کنید');
-        if (!state.reg.coach) throw new Error('مربی خود را انتخاب کنید');
-        if (!state.reg.klass) throw new Error('کلاس مورد نظر را انتخاب کنید');
         me = await API('/auth/register-athlete', {
           method: 'POST',
           body: {
@@ -690,13 +809,26 @@ function bindRegister() {
             phone: enDigits($('#fPhone').value),
             password: enDigits($('#fPass').value),
             gymCode: state.reg.gym.code,
-            coachId: state.reg.coach.id,
-            classId: state.reg.klass.id,
           },
         });
       }
       state.me = me;
-      toast('حساب شما ساخته شد؛ خوش آمدید ' + me.user.name);
+      // مدیر تازه‌وارد باید رشته‌های ورزشی باشگاه را تعریف کند
+      state.justRegisteredManager = role === 'manager';
+      // مربی تازه‌وارد باید اولین کلاس خود را بسازد
+      state.justRegisteredCoach = role === 'coach';
+      toast(
+        role === 'manager'
+          ? 'حساب مدیر ساخته شد؛ برای شروع رشته‌های ورزشی را تعریف کنید'
+          : role === 'coach'
+            ? 'حساب مربی ساخته شد؛ برای شروع اولین کلاس خود را بسازید'
+            : 'حساب ساخته شد؛ حالا کلاس خود را انتخاب کنید',
+      );
+      // ورزشکار تازه‌وارد مستقیم به بخش «ثبت نام کلاس» می‌رود
+      if (role === 'athlete') {
+        state.sub = 'athlete-enroll';
+        state.classId = null;
+      }
       await renderDashboard();
     } catch (err) {
       toast(err.message, 'err');
@@ -899,44 +1031,193 @@ function coachClassRow(c) {
   </div>`;
 }
 
+// جفت‌های جلسهٔ هر درخواست: [{ from, to }, …]
+function pairsOf(r) {
+  let raw = r ? r.pairs : null;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = [];
+    }
+  }
+  const list = Array.isArray(raw) ? raw : [];
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  const pairs = list
+    .map((p) => ({ from: String((p && p.from) || ''), to: String((p && p.to) || '') }))
+    .filter((p) => iso.test(p.from) || iso.test(p.to));
+  if (pairs.length) return pairs;
+  return r && r.from_session ? [{ from: r.from_session, to: r.to_session || '' }] : [];
+}
+
+function swapRouteText(r) {
+  const ps = pairsOf(r);
+  const peer = r.peer_name ? ` — پذیرفته‌شده توسط <b>${esc(r.peer_name)}</b>` : '';
+  if (ps.length > 1) {
+    const list = ps.map((p) => `${faDate(p.from)} ↔ ${faDate(p.to)}`).join(' · ');
+    return `<b>${faNum(ps.length)} جلسه</b> از «${esc(r.from_class)}» را با <b>${faNum(ps.length)} جلسه</b> از «${esc(
+      r.to_class || '—',
+    )}» عوض می‌کند<div class="sub">${list}</div>${peer}`;
+  }
+  const from = (ps[0] && ps[0].from) || r.from_session;
+  const to = (ps[0] && ps[0].to) || r.to_session;
+  return `جلسهٔ <b>${from ? faDate(from) : '—'}</b> از «${esc(r.from_class)}» را با جلسهٔ <b>${
+    to ? faDate(to) : '—'
+  }</b> از «${esc(r.to_class || '—')}» عوض می‌کند${peer}`;
+}
+
+// متن اشتراک‌گذاری هر درخواست برای دکمه‌های واتساپ/تلگرام/کپی
+const shareCache = new Map();
+
+function shareTextFor(r) {
+  const link = `${location.origin}/?r=athlete-${r.id}`;
+  const ps = pairsOf(r);
+  const line =
+    r.type === 'swap'
+      ? ps.length > 1
+        ? `درخواست تبادل ${faNum(ps.length)} جلسه در جیم‌ست: ${ps
+            .map((p) => `${faDate(p.from)} از «${r.from_class}» ↔ ${faDate(p.to)} از «${r.to_class || '—'}»`)
+            .join(' ، ')}. هر ورزشکار کلاس مقصد که مایل باشد می‌تواند از همین لینک قبول کند.`
+        : `درخواست تبادل جلسه در جیم‌ست: جلسهٔ ${ps[0] && ps[0].from ? faDate(ps[0].from) : '—'} از «${
+            r.from_class
+          }» را با جلسهٔ ${ps[0] && ps[0].to ? faDate(ps[0].to) : '—'} از «${
+            r.to_class || '—'
+          }» عوض می‌کنم. هر ورزشکار این کلاس که مایل باشد می‌تواند از همین لینک قبول کند.`
+      : `درخواست «${r.from_class}» در جیم‌ست`;
+  return `${line}\n${link}`;
+}
+
+function shareRequest(id, channel) {
+  const text = shareCache.get(Number(id)) || '';
+  if (!text) return;
+  const lines = text.split('\n');
+  const link = lines.pop();
+  if (channel === 'wa') {
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  } else if (channel === 'tg') {
+    window.open(
+      'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(lines.join('\n')),
+      '_blank',
+    );
+  } else {
+    navigator.clipboard
+      .writeText(link)
+      .then(() => toast('لینک درخواست کپی شد'))
+      .catch(() => toast('کپی نشد؛ لینک: ' + link, 'err'));
+  }
+}
+
 function requestRow(r, canDecide) {
+  const me = state.me && state.me.user ? state.me.user : null;
+  const myId = me ? Number(me.id) : 0;
   const st = STATUS[r.status] || STATUS.pending;
+  const isOwner = me && Number(r.athlete_id) === myId;
+  const isPeer = me && r.peer_athlete_id && Number(r.peer_athlete_id) === myId;
+  const live = ['pending', 'peer_pending', 'coach_pending'].includes(r.status);
+
   const route =
-    r.type === 'transfer'
-      ? `جلسهٔ <b>${r.from_session ? faDate(r.from_session) : '—'}</b> از «${esc(r.from_class)}»
-         به جلسهٔ <b>${r.to_session ? faDate(r.to_session) : '—'}</b> از «${esc(r.to_class || '—')}»`
-      : `لغو ثبت‌نام در «${esc(r.from_class)}»`;
+    r.type === 'swap'
+      ? swapRouteText(r)
+      : r.type === 'transfer'
+        ? `جلسهٔ <b>${r.from_session ? faDate(r.from_session) : '—'}</b> از «${esc(r.from_class)}»
+           به جلسهٔ <b>${r.to_session ? faDate(r.to_session) : '—'}</b> از «${esc(r.to_class || '—')}»`
+        : `لغو ثبت‌نام در «${esc(r.from_class)}»`;
+
+  const tag = r.type === 'swap' ? 'تبادل جلسه' : r.type === 'transfer' ? 'جابجایی یک جلسه' : 'لغو';
+  if (r.type === 'swap') shareCache.set(Number(r.id), shareTextFor(r));
+
+  const swapPairs = r.type === 'swap' ? pairsOf(r) : [];
+  const peerDecision =
+    r.type === 'swap' && r.canAccept && r.status === 'peer_pending'
+      ? `<div class="hint">${
+          swapPairs.length > 1
+            ? `با قبول شما، <b>${faNum(swapPairs.length)} جلسه</b> از کلاس شما (${swapPairs
+                .map((p) => faDate(p.to))
+                .join('، ')}) با <b>${faNum(swapPairs.length)} جلسه</b> از «${esc(r.from_class)}» (${swapPairs
+                .map((p) => faDate(p.from))
+                .join('، ')}) عوض می‌شود.`
+            : `با قبول شما، جلسهٔ <b>${swapPairs[0] && swapPairs[0].to ? faDate(swapPairs[0].to) : '—'}</b> از کلاس شما با جلسهٔ <b>${
+                swapPairs[0] && swapPairs[0].from ? faDate(swapPairs[0].from) : '—'
+              }</b> از «${esc(r.from_class)}» عوض می‌شود.`
+        }</div>
+         <textarea class="note-input" data-peer-note="${r.id}" rows="2" placeholder="توضیح اختیاری برای هم‌رشته…"></textarea>
+         <div class="actions wrap-actions">
+           <button class="btn ok small" type="button" data-swap-accept="${r.id}">قبول تبادل</button>
+         </div>`
+      : '';
+
+  const coachDecision =
+    canDecide && (r.status === 'pending' || r.status === 'coach_pending')
+      ? `<textarea class="note-input" data-note="${r.id}" rows="2" placeholder="توضیح اختیاری برای ورزشکار…"></textarea>
+         <div class="actions wrap-actions">
+           <button class="btn ok small" type="button" data-approve="${r.id}">تأیید</button>
+           <button class="btn danger small" type="button" data-reject="${r.id}">رد</button>
+         </div>`
+      : '';
+
+  const actions = [
+    `<button type="button" class="btn ghost small" data-chat="${r.id}">گفت‌وگو${
+      Number(r.message_count) ? ` (${faNum(r.message_count)})` : ''
+    }</button>`,
+  ];
+  if (isOwner && live) {
+    actions.push(`<button type="button" class="btn danger small" data-cancel-req="${r.id}">لغو درخواست</button>`);
+  }
+  // دکمه‌های ارسال لینک فقط تا وقتی درخواست باز است؛ بعد از قبول/تأیید لزومی ندارد
+  const shareOpen = r.status === 'pending' || r.status === 'peer_pending';
+  if (r.type === 'swap' && (isOwner || isPeer) && shareOpen) {
+    actions.push(`<div class="share-row">
+      <button type="button" class="btn ghost small" data-share="wa" data-share-id="${r.id}">واتساپ</button>
+      <button type="button" class="btn ghost small" data-share="tg" data-share-id="${r.id}">تلگرام</button>
+      <button type="button" class="btn ghost small" data-share="copy" data-share-id="${r.id}">کپی لینک</button>
+    </div>`);
+  }
+
   return `
-  <div class="req">
+  <div class="req${r.type === 'swap' ? ' swap' : ''}">
     <div class="req-head">
       <b>${esc(r.athlete_name)}</b>
       <span class="badge ${st.cls}">${st.label}</span>
     </div>
     <div class="req-body">
-      <span class="tag">${r.type === 'transfer' ? 'جابجایی یک جلسه' : 'لغو'}</span>
+      <span class="tag${r.type === 'swap' ? ' swap' : ''}">${tag}</span>
       <span>${route}</span>
     </div>
-    <div class="meta">مربی: ${esc(r.coach_name)} · ${fmtDate(r.created_at)}</div>
+    <div class="meta">مربی: ${esc(r.coach_name)} · ${fmtDate(r.created_at)}${
+      r.peer_decided_at ? ` · پذیرفته‌شده توسط ${esc(r.peer_name || 'هم‌رشته')}: ${fmtDate(r.peer_decided_at)}` : ''
+    }</div>
     ${r.athlete_note ? `<div class="note">توضیح ورزشکار: ${esc(r.athlete_note)}</div>` : ''}
+    ${r.peer_note ? `<div class="note">توضیح هم‌رشته: ${esc(r.peer_note)}</div>` : ''}
     ${r.note ? `<div class="note">توضیح مربی: ${esc(r.note)}</div>` : ''}
-    ${
-      canDecide && r.status === 'pending'
-        ? `<textarea class="note-input" data-note="${r.id}" rows="2" placeholder="توضیح اختیاری برای ورزشکار…"></textarea>
-           <div class="actions">
-             <button class="btn ok small" data-approve="${r.id}">تأیید</button>
-             <button class="btn danger small" data-reject="${r.id}">رد</button>
-           </div>`
-        : ''
-    }
+    ${r.status === 'expired' ? '<div class="note">جلسه گذشته و درخواست منقضی شد.</div>' : ''}
+    ${peerDecision}
+    ${coachDecision}
+    <div class="actions wrap-actions">${actions.join('')}</div>
   </div>`;
 }
 
 function requestActions(container, after) {
-  container.querySelectorAll('[data-approve]').forEach((btn) => {
+  bindRequestActions(container, after);
+}
+
+function bindRequestActions(root, after) {
+  root.querySelectorAll('[data-approve]').forEach((btn) => {
     btn.onclick = () => decide(btn.dataset.approve, 'approve', after);
   });
-  container.querySelectorAll('[data-reject]').forEach((btn) => {
+  root.querySelectorAll('[data-reject]').forEach((btn) => {
     btn.onclick = () => decide(btn.dataset.reject, 'reject', after);
+  });
+  root.querySelectorAll('[data-swap-accept]').forEach((btn) => {
+    btn.onclick = () => decideSwap(btn.dataset.swapAccept, after);
+  });
+  root.querySelectorAll('[data-cancel-req]').forEach((btn) => {
+    btn.onclick = () => cancelRequest(btn.dataset.cancelReq, after);
+  });
+  root.querySelectorAll('[data-chat]').forEach((btn) => {
+    btn.onclick = () => openChat(Number(btn.dataset.chat));
+  });
+  root.querySelectorAll('[data-share]').forEach((btn) => {
+    btn.onclick = () => shareRequest(btn.dataset.shareId, btn.dataset.share);
   });
 }
 
@@ -952,6 +1233,35 @@ async function decide(id, action, after) {
   }
 }
 
+async function decideSwap(id, after) {
+  const noteEl = document.querySelector(`[data-peer-note="${id}"]`);
+  try {
+    const res = await API(`/athlete/swap/${id}/decision`, {
+      method: 'POST',
+      body: { action: 'accept', note: noteEl ? noteEl.value : '' },
+    });
+    toast(res.status === 'approved' ? 'تبادل جلسه نهایی شد' : 'قبول کردید؛ منتظر تأیید مربی است');
+    await after();
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+async function cancelRequest(id, after) {
+  if (!confirm('این درخواست لغو شود؟')) return;
+  try {
+    await API(`/athlete/requests/${id}/cancel`, { method: 'POST' });
+    toast('درخواست لغو شد');
+    await after();
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+function openChat(id) {
+  goTo({ sub: 'request-chat', chatRequest: Number(id) });
+}
+
 /* ---------------- dashboards ---------------- */
 
 async function renderDashboard() {
@@ -960,6 +1270,8 @@ async function renderDashboard() {
     return renderAuth();
   }
   try {
+    if (state.sub === 'notifications') return await renderNotifications();
+    if (state.sub === 'request-chat') return await renderRequestChat();
     const role = state.me.user.role;
     if (role === 'manager') await renderManager();
     else if (role === 'coach') await renderCoach();
@@ -973,6 +1285,137 @@ async function renderDashboard() {
     }
     toast(err.message, 'err');
   }
+}
+
+async function renderNotifications() {
+  const d = await API('/notifications');
+  app.innerHTML = shell(`
+    ${subHead('اعلان‌ها', d.unread ? `${faNum(d.unread)} اعلان خوانده‌نشده` : 'همه خوانده شده')}
+    <section class="panel">
+      ${
+        d.notifications.length
+          ? d.notifications
+              .map(
+                (n) => `<div class="notif-item${n.read_at ? '' : ' unread'}">
+                  <b>${esc(n.title)}</b>
+                  ${n.body ? `<div class="meta">${esc(n.body)}</div>` : ''}
+                  <div class="meta">${fmtDate(n.created_at)}</div>
+                </div>`,
+              )
+              .join('')
+          : '<div class="hint block">اعلانی ندارید.</div>'
+      }
+    </section>`);
+  bindShell();
+  if (d.unread) {
+    try {
+      await API('/notifications/read', { method: 'POST' });
+    } catch {
+      /* ignore */
+    }
+  }
+  refreshBell();
+  window.scrollTo({ top: 0 });
+}
+
+// گفت‌وگوی یک درخواست؛ برای ورزشکار، هم‌رشته، مربی و مدیر
+async function renderRequestChat() {
+  const id = Number(state.chatRequest);
+  const me = state.me.user;
+  let data = null;
+  let error = '';
+  try {
+    data = await API(`/requests/${id}/messages`);
+  } catch (err) {
+    error = err.message;
+  }
+
+  const body = error
+    ? `<section class="panel"><div class="hint block">${esc(error)}</div></section>`
+    : `<section class="panel">
+        <div class="chat-thread" id="chatThread">
+          ${
+            data.messages.length
+              ? data.messages
+                  .map(
+                    (m) => `<div class="chat-msg${Number(m.sender_id) === Number(me.id) ? ' mine' : ''}">
+                      <div class="chat-who">${esc(m.sender_name)} · ${esc(ROLE_LABEL[m.sender_role] || '')}</div>
+                      <div class="chat-body">${esc(m.body)}</div>
+                      <div class="chat-time">${fmtDate(m.created_at)}</div>
+                    </div>`,
+                  )
+                  .join('')
+              : '<div class="hint block">هنوز پیامی در این گفت‌وگو نیست.</div>'
+          }
+        </div>
+        <form class="form" id="chatForm">
+          <label>پیام تازه
+            <textarea id="chatBody" rows="3" maxlength="600" placeholder="مثلاً: آن روز من هم کلاس دیگری دارم…"></textarea>
+          </label>
+          <button class="btn" type="submit" id="chatSend">ارسال پیام</button>
+        </form>
+      </section>`;
+
+  app.innerHTML = shell(`${subHead('گفت‌وگوی درخواست', `درخواست شمارهٔ ${faNum(id)}`)}${body}`);
+  bindShell();
+
+  const form = $('#chatForm');
+  if (form) {
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const value = $('#chatBody').value.trim();
+      if (!value) return toast('متن پیام خالی است', 'err');
+      const btn = $('#chatSend');
+      btn.disabled = true;
+      try {
+        await API(`/requests/${id}/messages`, { method: 'POST', body: { body: value } });
+        await renderRequestChat();
+      } catch (err) {
+        toast(err.message, 'err');
+        btn.disabled = false;
+      }
+    };
+  }
+  window.scrollTo({ top: 0 });
+}
+
+function pendingEnrollmentRow(e, role) {
+  const withWhom = role === 'coach' ? 'مدیر باشگاه' : 'مربی';
+  const fee = Number(e.fee) || 0;
+  const payLine =
+    e.payment_status === 'unpaid'
+      ? `<span class="sub">شهریه: ${money(fee)} — در انتظار پرداخت</span>`
+      : e.payment_status === 'receipt'
+        ? '<span class="sub">رسید واریز فرستاده شده — با تأیید شما شهریه پرداخت‌شده ثبت می‌شود</span>'
+        : '';
+  return `
+  <div class="row">
+    <div class="row-main"><b>${esc(e.athlete_name)}</b>
+      <span class="sub">${esc(e.class_name)}${e.coach_name ? ' · مربی: ' + esc(e.coach_name) : ''}${e.athlete_phone ? ' · ' + esc(e.athlete_phone) : ''}</span>
+      ${payLine}
+      <span class="sub">با تأیید شما یا ${withWhom} تکمیل می‌شود</span>
+    </div>
+    <div class="row-side">
+      ${e.receipt_id ? `<a class="btn ghost small" href="/api/payments/receipts/${e.receipt_id}" target="_blank" rel="noopener">مشاهدهٔ رسید</a>` : ''}
+      <button class="btn ok small" type="button" data-approve-enroll="${e.id}">تأیید ثبت‌نام</button>
+    </div>
+  </div>`;
+}
+
+function bindEnrollmentApprovals(root, role, after) {
+  root.querySelectorAll('[data-approve-enroll]').forEach((btn) => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const res = await API(`/${role}/enrollments/${btn.dataset.approveEnroll}/approve`, { method: 'POST' });
+        toast('ثبت‌نام تأیید شد');
+        await after();
+      } catch (err) {
+        toast(err.message, 'err');
+        btn.disabled = false;
+      }
+    };
+  });
 }
 
 function managerCoachRow(c) {
@@ -1005,6 +1448,48 @@ function managerAthleteRow(a) {
 
 async function renderManager() {
   const d = await API('/manager/overview');
+
+  // صفحهٔ «سیاست تبادل جلسه»: مربی تأیید می‌کند / خودکار / غیرفعال
+  if (state.sub === 'mgr-swap-policy') {
+    const p = await API('/manager/swap-policy');
+    app.innerHTML = shell(`
+      ${subHead('سیاست تبادل جلسه', p.label)}
+      <section class="panel">
+        <div class="hint block">تبادل جلسه بین دو ورزشکار هم‌رشتهٔ یک مربی انجام می‌شود و ظرفیت کلاس‌ها را تغییر نمی‌دهد.</div>
+        <form class="form" id="swapPolicyForm">
+          ${p.options
+            .map(
+              (o) => `<label class="radio-row">
+                <input type="radio" name="swapPolicy" value="${esc(o.value)}" ${
+                  o.value === p.policy ? 'checked' : ''
+                }>
+                <span>${esc(o.label)}</span>
+              </label>`,
+            )
+            .join('')}
+          <button class="btn" type="submit" id="swapPolicySave">ذخیرهٔ سیاست</button>
+        </form>
+      </section>`);
+    bindShell();
+    const form = $('#swapPolicyForm');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const picked = (form.querySelector('input[name=swapPolicy]:checked') || {}).value;
+      if (!picked) return toast('یکی از گزینه‌ها را انتخاب کنید', 'err');
+      const btn = $('#swapPolicySave');
+      btn.disabled = true;
+      try {
+        await API('/manager/swap-policy', { method: 'PUT', body: { policy: picked } });
+        toast('سیاست تبادل جلسه ذخیره شد');
+        await renderManager();
+      } catch (err) {
+        toast(err.message, 'err');
+        btn.disabled = false;
+      }
+    };
+    window.scrollTo({ top: 0 });
+    return;
+  }
 
   // صفحهٔ «رشته‌های ورزشی»: مدیر رشته‌های باشگاه را آزادانه تعریف می‌کند
   if (state.sub === 'mgr-sports') {
@@ -1102,14 +1587,28 @@ async function renderManager() {
       app.innerHTML = shell(`${subHead(page.title, page.meta)}
         <section class="panel">${page.body}</section>`);
       bindShell();
+      bindRequestActions(app, renderManager);
       window.scrollTo({ top: 0 });
       return;
     }
     state.sub = null;
   }
 
+  const welcome = state.justRegisteredManager
+    ? `<section class="panel welcome">
+         <h3>حساب مدیر شما ساخته شد 🎉</h3>
+         <p class="hint">برای شروع، لطفاً رشته‌های ورزشی باشگاه را تعریف کنید.</p>
+         <div class="actions wrap-actions">
+           <button class="btn" type="button" data-goto="mgr-sports">تعریف رشته‌های ورزشی</button>
+           <button class="btn ghost" type="button" id="dismissWelcome">بستن</button>
+         </div>
+       </section>`
+    : '';
+
   app.innerHTML = shell(`
     <h2 class="page-title">پنل مدیر باشگاه</h2>
+
+    ${welcome}
 
     <section class="stats">
       ${tile('🏃', d.counts.athletes, 'ورزشکار', { goto: 'mgr-athletes' })}
@@ -1118,16 +1617,36 @@ async function renderManager() {
       ${tile('🏷', d.counts.sports, 'رشتهٔ ورزشی', { goto: 'mgr-sports' })}
       ${tile('⏱', d.today.length, 'کلاس امروز', { goto: 'mgr-today' })}
       ${tile('📩', d.counts.pending, 'درخواست در انتظار', { goto: 'mgr-requests' })}
+      ${tile('🔁', 'تبادل', 'سیاست تبادل جلسه', { goto: 'mgr-swap-policy' })}
     </section>
+
+    ${
+      (d.pendingEnrollments || []).length
+        ? `<section class="panel" id="mgrPendingEnroll">
+             <h3>ثبت‌نام‌های در انتظار تأیید شما (${d.pendingEnrollments.length})</h3>
+             <div class="hint">ثبت‌نام با تأیید شما یا مربی کلاس تکمیل می‌شود؛ لازم نیست هر دو تأیید کنید.</div>
+             ${d.pendingEnrollments.map((e) => pendingEnrollmentRow(e, 'manager')).join('')}
+           </section>`
+        : ''
+    }
 
     <div class="hint">برای دیدن جزئیات هر بخش روی کاشی آن بزنید.</div>
   `);
   bindShell();
+  bindEnrollmentApprovals(app, 'manager', renderManager);
+  const dismiss = $('#dismissWelcome');
+  if (dismiss) {
+    dismiss.onclick = () => {
+      state.justRegisteredManager = false;
+      renderManager();
+    };
+  }
 }
 
 async function renderCoach() {
   const d = await API('/coach/overview');
-  const pending = d.requests.filter((r) => r.status === 'pending').length;
+  // «در انتظار» شامل درخواست‌های منتظر مربی هم می‌شود
+  const pending = d.requests.filter((r) => r.status === 'pending' || r.status === 'coach_pending').length;
 
   // صفحهٔ «ورزشکاران من»: نام و شمارهٔ ورزشکاران کلاس‌های این مربی
   if (state.sub === 'coach-athletes') {
@@ -1250,23 +1769,41 @@ async function renderCoach() {
         <div class="full hint">نام کلاس را خودتان می‌نویسید؛ فقط رشته باید از فهرست مدیر باشگاه باشد.</div>
         <label>روزها و ساعت‌های کلاس (چند روز در هفته)
           <div class="slots" id="clsSlots"></div>
+          <span class="hint">برای هر روز، ساعت شروع و پایان کلاس را وارد کنید.</span>
         </label>
         <div class="full">
           <button class="btn ghost small" type="button" id="addSlot">+ افزودن روز دیگر</button>
         </div>
         <label>تاریخ شروع دوره<input id="clsStart" type="text" readonly placeholder="انتخاب تاریخ شمسی"></label>
-        <label>تاریخ پایان دوره<input id="clsEnd" type="text" readonly placeholder="انتخاب تاریخ شمسی"></label>
-        <div class="full" id="jpWrap" hidden>
-          <div class="jp" id="jp">
+        <div class="full" id="jpWrapStart" hidden>
+          <div class="jp">
             <div class="jp-head">
               <button type="button" class="btn ghost small" data-jp-prev>‹</button>
-              <b id="jpTitle"></b>
+              <b id="jpTitleStart"></b>
               <button type="button" class="btn ghost small" data-jp-next>›</button>
             </div>
             <div class="jp-grid jp-days-head">
               ${WEEKDAYS.map((w) => `<span>${w.slice(0, 1)}</span>`).join('')}
             </div>
-            <div class="jp-grid" id="jpDays"></div>
+            <div class="jp-grid" id="jpDaysStart"></div>
+            <div class="jp-actions">
+              <button type="button" class="btn ghost small" data-jp-today>امروز</button>
+              <button type="button" class="btn ghost small" data-jp-clear>پاک کردن تاریخ</button>
+            </div>
+          </div>
+        </div>
+        <label>تاریخ پایان دوره<input id="clsEnd" type="text" readonly placeholder="انتخاب تاریخ شمسی"></label>
+        <div class="full" id="jpWrapEnd" hidden>
+          <div class="jp">
+            <div class="jp-head">
+              <button type="button" class="btn ghost small" data-jp-prev>‹</button>
+              <b id="jpTitleEnd"></b>
+              <button type="button" class="btn ghost small" data-jp-next>›</button>
+            </div>
+            <div class="jp-grid jp-days-head">
+              ${WEEKDAYS.map((w) => `<span>${w.slice(0, 1)}</span>`).join('')}
+            </div>
+            <div class="jp-grid" id="jpDaysEnd"></div>
             <div class="jp-actions">
               <button type="button" class="btn ghost small" data-jp-today>امروز</button>
               <button type="button" class="btn ghost small" data-jp-clear>پاک کردن تاریخ</button>
@@ -1274,8 +1811,11 @@ async function renderCoach() {
           </div>
         </div>
         <div class="full hint">تاریخ شروع و پایان دوره اختیاری است؛ اگر خالی بماند جلسات از امروز محاسبه می‌شود.</div>
-        <label>ظرفیت ورزشکار<input id="clsCapacity" type="number" min="1" max="200" value="12" required></label>
-        <label>تعداد جلسات<input id="clsSessions" type="number" min="1" max="100" value="8" required></label>
+        <label>ظرفیت ورزشکار<input id="clsCapacity" type="number" min="1" max="200" placeholder="مثلاً ۱۲" required></label>
+        <label>تعداد جلسات<input id="clsSessions" type="number" min="1" max="100" placeholder="مثلاً ۸" required></label>
+        <label>شهریهٔ کلاس (تومان)<input id="clsFee" type="number" min="0" step="1000" inputmode="numeric" placeholder="مثلاً ۱۲۰۰۰۰۰" value="1200000">
+          <span class="hint">ثبت‌نام کلاس‌های دارای شهریه تا پرداخت شهریه توسط ورزشکار تکمیل نمی‌شود. برای کلاس رایگان ۰ بگذارید.</span>
+        </label>
         <button class="btn full" type="submit" id="clsSubmit">ساخت کلاس</button>
         <div class="full" id="clsCancelWrap" hidden>
           <button class="btn ghost small" type="button" id="clsCancel">انصراف از ویرایش</button>
@@ -1310,8 +1850,21 @@ async function renderCoach() {
     return;
   }
 
+  const welcome = state.justRegisteredCoach
+    ? `<section class="panel welcome">
+         <h3>حساب مربی شما ساخته شد 🎉</h3>
+         <p class="hint">برای شروع، لطفاً اولین کلاس خود را بسازید.</p>
+         <div class="actions wrap-actions">
+           <button class="btn" type="button" data-goto="coach-classes">ساخت کلاس جدید</button>
+           <button class="btn ghost" type="button" id="dismissWelcome">بستن</button>
+         </div>
+       </section>`
+    : '';
+
   app.innerHTML = shell(`
     <h2 class="page-title">پنل مربی</h2>
+
+    ${welcome}
 
     <section class="stats">
       ${tile('🏃', d.athletesCount, 'ورزشکار من', { goto: 'coach-athletes' })}
@@ -1320,9 +1873,27 @@ async function renderCoach() {
       ${tile('🥇', d.sports.length, 'رشته', { goto: 'coach-sports' })}
     </section>
 
+    ${
+      (d.pendingEnrollments || []).length
+        ? `<section class="panel" id="coachPendingEnroll">
+             <h3>ثبت‌نام‌های در انتظار تأیید شما (${d.pendingEnrollments.length})</h3>
+             <div class="hint">ثبت‌نام با تأیید شما یا مدیر باشگاه تکمیل می‌شود؛ لازم نیست هر دو تأیید کنید.</div>
+             ${d.pendingEnrollments.map((e) => pendingEnrollmentRow(e, 'coach')).join('')}
+           </section>`
+        : ''
+    }
+
     <div class="hint">برای دیدن کلاس‌ها، ورزشکاران و درخواست‌ها روی کاشی هر بخش بزنید.</div>
   `);
   bindShell();
+  bindEnrollmentApprovals(app, 'coach', renderCoach);
+  const dismiss = $('#dismissWelcome');
+  if (dismiss) {
+    dismiss.onclick = () => {
+      state.justRegisteredCoach = false;
+      renderCoach();
+    };
+  }
 }
 
 /* ----------------- ثبت برنامهٔ ورزشکار توسط مربی ----------------- */
@@ -1363,7 +1934,7 @@ function bindClassForm(d) {
   const slotBox = $('#clsSlots');
   const nameEl = $('#clsName');
   const sportEl = $('#clsSport');
-  const slots = [{ weekday: 0, time: '18:00' }];
+  const slots = [{ weekday: 0, time: '', end_time: '' }];
 
   const paintSlots = () => {
     slotBox.innerHTML = slots
@@ -1373,7 +1944,8 @@ function bindClassForm(d) {
         <select data-slot-day="${i}" aria-label="روز هفته">
           ${WEEKDAYS.map((w, j) => `<option value="${j}" ${Number(s.weekday) === j ? 'selected' : ''}>${w}</option>`).join('')}
         </select>
-        <input data-slot-time="${i}" type="time" value="${esc(s.time)}" aria-label="ساعت" required>
+        <input data-slot-time="${i}" type="time" value="${esc(s.time || '')}" aria-label="ساعت شروع" required>
+        <input data-slot-end="${i}" type="time" value="${esc(s.end_time || '')}" aria-label="ساعت پایان" required>
         ${slots.length > 1 ? `<button type="button" class="btn ghost small" data-slot-remove="${i}">حذف</button>` : ''}
       </div>`,
       )
@@ -1388,6 +1960,11 @@ function bindClassForm(d) {
         slots[Number(el.dataset.slotTime)].time = el.value;
       };
     });
+    slotBox.querySelectorAll('[data-slot-end]').forEach((el) => {
+      el.onchange = () => {
+        slots[Number(el.dataset.slotEnd)].end_time = el.value;
+      };
+    });
     slotBox.querySelectorAll('[data-slot-remove]').forEach((btn) => {
       btn.onclick = () => {
         slots.splice(Number(btn.dataset.slotRemove), 1);
@@ -1400,23 +1977,28 @@ function bindClassForm(d) {
   // ---- تقویم شمسی برای تاریخ شروع/پایان دوره ----
   const startEl = $('#clsStart');
   const endEl = $('#clsEnd');
-  const jpWrap = $('#jpWrap');
-  const jpDays = $('#jpDays');
-  const jpTitle = $('#jpTitle');
-  let pickerTarget = null;
-  let view = null;
 
   const setPeriod = (el, iso) => {
     el.dataset.iso = iso || '';
     el.value = iso ? jalaliLabel(iso) : '';
   };
-  const closePicker = () => {
-    jpWrap.hidden = true;
-    pickerTarget = null;
-  };
 
-  const chooseDay = (iso) => {
-    if (pickerTarget === 'end') {
+  // هر تاریخ تقویم مستقل خودش را دارد تا زیر همان فیلد باز شود
+  const pickers = {
+    start: { el: startEl, wrap: $('#jpWrapStart'), days: $('#jpDaysStart'), title: $('#jpTitleStart'), view: null },
+    end: { el: endEl, wrap: $('#jpWrapEnd'), days: $('#jpDaysEnd'), title: $('#jpTitleEnd'), view: null },
+  };
+  const closePicker = (which) => {
+    pickers[which].wrap.hidden = true;
+  };
+  const closeAll = () => {
+    closePicker('start');
+    closePicker('end');
+  };
+  const isOpen = (which) => !pickers[which].wrap.hidden;
+
+  const chooseDay = (which, iso) => {
+    if (which === 'end') {
       if (startEl.dataset.iso && iso < startEl.dataset.iso) {
         toast('تاریخ پایان نباید قبل از شروع دوره باشد', 'err');
         return;
@@ -1429,64 +2011,69 @@ function bindClassForm(d) {
         toast('تاریخ پایان پاک شد چون قبل از شروع بود', 'err');
       }
     }
-    closePicker();
+    closePicker(which);
   };
 
-  const paintPicker = () => {
-    jpTitle.textContent = `${J_MONTHS[view.jm - 1]} ${faNum(view.jy)}`;
-    const selected = pickerTarget === 'end' ? endEl.dataset.iso : startEl.dataset.iso;
+  const paintPicker = (which) => {
+    const p = pickers[which];
+    p.title.textContent = `${J_MONTHS[p.view.jm - 1]} ${faNum(p.view.jy)}`;
+    const selected = p.el.dataset.iso || '';
     const today = todayIso();
-    const offset = (new Date(jalaliToIso(view.jy, view.jm, 1) + 'T12:00:00Z').getUTCDay() + 1) % 7;
+    const offset = (new Date(jalaliToIso(p.view.jy, p.view.jm, 1) + 'T12:00:00Z').getUTCDay() + 1) % 7;
     const cells = [];
     for (let i = 0; i < offset; i += 1) cells.push('<span></span>');
-    for (let d = 1; d <= jalaliMonthLength(view.jy, view.jm); d += 1) {
-      const iso = jalaliToIso(view.jy, view.jm, d);
+    for (let d = 1; d <= jalaliMonthLength(p.view.jy, p.view.jm); d += 1) {
+      const iso = jalaliToIso(p.view.jy, p.view.jm, d);
       cells.push(
         `<button type="button" class="jp-day${iso === selected ? ' sel' : ''}${iso === today ? ' today' : ''}" data-jp-day="${iso}">${faNum(d)}</button>`,
       );
     }
-    jpDays.innerHTML = cells.join('');
-    jpDays.querySelectorAll('[data-jp-day]').forEach((b) => {
-      b.onclick = () => chooseDay(b.dataset.jpDay);
+    p.days.innerHTML = cells.join('');
+    p.days.querySelectorAll('[data-jp-day]').forEach((b) => {
+      b.onclick = () => chooseDay(which, b.dataset.jpDay);
     });
   };
 
   const openPicker = (which) => {
-    if (!jpWrap.hidden && pickerTarget === which) {
-      closePicker();
+    if (isOpen(which)) {
+      closePicker(which);
       return;
     }
-    pickerTarget = which;
-    const j = isoToJalali((which === 'end' ? endEl : startEl).dataset.iso) || isoToJalali(todayIso());
-    view = { jy: j.jy, jm: j.jm };
-    jpWrap.hidden = false;
-    paintPicker();
+    closeAll();
+    const p = pickers[which];
+    const j = isoToJalali(p.el.dataset.iso) || isoToJalali(todayIso());
+    p.view = { jy: j.jy, jm: j.jm };
+    p.wrap.hidden = false;
+    paintPicker(which);
   };
 
   startEl.onclick = () => openPicker('start');
   endEl.onclick = () => openPicker('end');
 
-  $('[data-jp-prev]').onclick = () => {
-    view.jm -= 1;
-    if (view.jm < 1) {
-      view.jm = 12;
-      view.jy -= 1;
-    }
-    paintPicker();
-  };
-  $('[data-jp-next]').onclick = () => {
-    view.jm += 1;
-    if (view.jm > 12) {
-      view.jm = 1;
-      view.jy += 1;
-    }
-    paintPicker();
-  };
-  $('[data-jp-today]').onclick = () => chooseDay(todayIso());
-  $('[data-jp-clear]').onclick = () => {
-    setPeriod(pickerTarget === 'end' ? endEl : startEl, '');
-    closePicker();
-  };
+  ['start', 'end'].forEach((which) => {
+    const p = pickers[which];
+    p.wrap.querySelector('[data-jp-prev]').onclick = () => {
+      p.view.jm -= 1;
+      if (p.view.jm < 1) {
+        p.view.jm = 12;
+        p.view.jy -= 1;
+      }
+      paintPicker(which);
+    };
+    p.wrap.querySelector('[data-jp-next]').onclick = () => {
+      p.view.jm += 1;
+      if (p.view.jm > 12) {
+        p.view.jm = 1;
+        p.view.jy += 1;
+      }
+      paintPicker(which);
+    };
+    p.wrap.querySelector('[data-jp-today]').onclick = () => chooseDay(which, todayIso());
+    p.wrap.querySelector('[data-jp-clear]').onclick = () => {
+      setPeriod(p.el, '');
+      closePicker(which);
+    };
+  });
 
   const submitBtn = $('#clsSubmit');
   const cancelWrap = $('#clsCancelWrap');
@@ -1495,11 +2082,11 @@ function bindClassForm(d) {
     state.editClassId = null;
     form.reset();
     slots.length = 0;
-    slots.push({ weekday: 0, time: '18:00' });
+    slots.push({ weekday: 0, time: '', end_time: '' });
     paintSlots();
     setPeriod(startEl, '');
     setPeriod(endEl, '');
-    closePicker();
+    closeAll();
     $('#classFormTitle').textContent = 'ساخت کلاس جدید';
     submitBtn.textContent = 'ساخت کلاس';
     cancelWrap.hidden = true;
@@ -1518,12 +2105,13 @@ function bindClassForm(d) {
     sportEl.value = c.sport;
     $('#clsCapacity').value = c.capacity;
     $('#clsSessions').value = c.sessions;
+    $('#clsFee').value = Number(c.fee) || 0;
     setPeriod(startEl, c.start_date);
     setPeriod(endEl, c.end_date);
-    closePicker();
+    closeAll();
     slots.length = 0;
-    const list = c.schedules && c.schedules.length ? c.schedules : [{ weekday: c.weekday, time: c.time }];
-    list.forEach((s) => slots.push({ weekday: Number(s.weekday), time: s.time }));
+    const list = c.schedules && c.schedules.length ? c.schedules : [{ weekday: c.weekday, time: c.time, end_time: c.end_time }];
+    list.forEach((s) => slots.push({ weekday: Number(s.weekday), time: s.time, end_time: s.end_time || '' }));
     paintSlots();
     $('#classFormTitle').textContent = `ویرایش کلاس «${c.name}»`;
     submitBtn.textContent = 'ذخیره تغییرات';
@@ -1570,7 +2158,7 @@ function bindClassForm(d) {
       slots[Number(el.dataset.slotTime)].time = el.value;
     });
     const last = slots[slots.length - 1];
-    slots.push({ weekday: (Number(last.weekday) + 1) % 7, time: last.time || '18:00' });
+    slots.push({ weekday: (Number(last.weekday) + 1) % 7, time: last.time || '', end_time: last.end_time || '' });
     paintSlots();
   };
 
@@ -1582,7 +2170,12 @@ function bindClassForm(d) {
       const schedules = Array.from(slotBox.querySelectorAll('.slot-row')).map((row) => ({
         weekday: Number(row.querySelector('[data-slot-day]').value),
         time: row.querySelector('[data-slot-time]').value,
+        end_time: row.querySelector('[data-slot-end]').value,
       }));
+      const badSlot = schedules.find(
+        (s) => !s.time || !s.end_time || (s.end_time <= s.time && s.end_time !== '00:00'),
+      );
+      if (badSlot) throw new Error('ساعت شروع و پایان هر روز را درست وارد کنید (پایان باید بعد از شروع باشد)');
       const editing = state.editClassId;
       if (startEl.dataset.iso && endEl.dataset.iso && endEl.dataset.iso < startEl.dataset.iso) {
         throw new Error('تاریخ پایان دوره نباید قبل از شروع باشد');
@@ -1593,8 +2186,9 @@ function bindClassForm(d) {
           name: nameEl.value,
           sport: sportEl.value,
           schedules,
-          capacity: Number($('#clsCapacity').value),
-          sessions: Number($('#clsSessions').value),
+          capacity: Number(enDigits($('#clsCapacity').value)),
+          sessions: Number(enDigits($('#clsSessions').value)),
+          fee: Number(enDigits($('#clsFee') ? $('#clsFee').value : '0')) || 0,
           start_date: startEl.dataset.iso || '',
           end_date: endEl.dataset.iso || '',
         },
@@ -1620,6 +2214,7 @@ async function renderAthlete() {
   const plans = d.plans || {};
   const planCount = (plans.training ? 1 : 0) + (plans.nutrition ? 1 : 0);
   const totalRemaining = my.reduce((sum, c) => sum + Number(c.remainingSessions ?? c.sessions ?? 0), 0);
+  const incomingCount = (d.incomingSwaps || []).length;
   // کلاس‌های قابل جابجایی: فقط کلاس‌های مربی همان کلاس مبدأ
   const transferTargets = cc ? (d.availableClasses || []).filter((k) => String(k.coach_id) === String(cc.coach_id)) : [];
   // دکمه‌های انتخاب کلاس وقتی ورزشکار بیش از یک کلاس دارد
@@ -1633,10 +2228,27 @@ async function renderAthlete() {
           .join('')}</div>`
       : '';
 
+  // جلسه‌های تبادل‌شده — چه به‌عنوان درخواست‌دهنده، چه به‌عنوان پذیرنده
+  const swapRows = [
+    ...d.requests
+      .filter((r) => r.type === 'swap' && ['peer_pending', 'coach_pending', 'approved'].includes(r.status))
+      .map((r) => ({ ...r, swapRole: 'owner' })),
+    ...(d.incomingSwapHistory || [])
+      .filter((r) => r.type === 'swap' && r.peer_athlete_id && ['coach_pending', 'approved'].includes(r.status))
+      .map((r) => ({ ...r, swapRole: 'peer' })),
+  ];
+
   // جلسه‌های کلاس انتخاب‌شده که قبلاً برای جابجایی ثبت شده‌اند
   const usedFrom = new Set(
     d.requests
-      .filter((r) => r.type === 'transfer' && r.status !== 'rejected' && r.from_session && cc && String(r.from_class_id) === String(cc.id))
+      .filter(
+        (r) =>
+          r.type === 'transfer' &&
+          (r.status === 'pending' || r.status === 'approved') &&
+          r.from_session &&
+          cc &&
+          String(r.from_class_id) === String(cc.id),
+      )
       .map((r) => r.from_session),
   );
   const transferDates = cc ? (cc.sessionDates || []).filter((dt) => !usedFrom.has(dt)) : [];
@@ -1658,27 +2270,85 @@ async function renderAthlete() {
                            const moved = d.requests.find(
                              (r) =>
                                r.type === 'transfer' &&
-                               r.status !== 'rejected' &&
+                               (r.status === 'pending' || r.status === 'approved') &&
                                r.from_session === dt &&
                                String(r.from_class_id) === String(cc.id),
                            );
-                           return `<div class="session-item">
-                             <span>${faWeekday(dt)} ${faDate(dt)}</span>
-                             ${
-                               moved
+                           // جلسهٔ این تاریخ یا به کلاس دیگری تبادل شده، یا من جلسهٔ کلاس مقصد را پذیرفته‌ام
+                           const swapOut = d.requests.find(
+                             (r) =>
+                               r.type === 'swap' &&
+                               (r.status === 'peer_pending' || r.status === 'coach_pending' || r.status === 'approved') &&
+                               String(r.from_class_id) === String(cc.id) &&
+                               pairsOf(r).some((p) => p.from === dt),
+                           );
+                           const outPair = swapOut ? pairsOf(swapOut).find((p) => p.from === dt) : null;
+                           const swapIn = (d.incomingSwapHistory || []).find(
+                             (r) =>
+                               r.type === 'swap' &&
+                               (r.status === 'coach_pending' || r.status === 'approved') &&
+                               String(r.to_class_id) === String(cc.id) &&
+                               pairsOf(r).some((p) => p.to === dt),
+                           );
+                           const inPair = swapIn ? pairsOf(swapIn).find((p) => p.to === dt) : null;
+                           const state2 = swapOut
+                             ? `<span class="badge ${swapOut.status === 'approved' ? 'ok' : 'warn'}">${
+                                 swapOut.status === 'approved'
+                                   ? `تبادل شد با جلسهٔ ${faDate(outPair.to)} از «${esc(swapOut.to_class)}»`
+                                   : `در انتظار تبادل با جلسهٔ ${faDate(outPair.to)} از «${esc(swapOut.to_class)}»`
+                               }</span>`
+                             : swapIn
+                               ? `<span class="badge ${swapIn.status === 'approved' ? 'ok' : 'warn'}">${
+                                   swapIn.status === 'approved'
+                                     ? `تبادل شد با جلسهٔ ${faDate(inPair.from)} از «${esc(swapIn.from_class)}»`
+                                     : `در انتظار تأیید مربی برای تبادل با «${esc(swapIn.from_class)}»`
+                                 }</span>`
+                               : moved
                                  ? `<span class="badge ${moved.status === 'approved' ? 'ok' : 'warn'}">${
                                      moved.status === 'approved'
                                        ? `منتقل شد به ${esc(moved.to_class)} — ${faDate(moved.to_session)}`
                                        : `در انتظار انتقال به ${esc(moved.to_class)}`
                                    }</span>`
-                                 : '<span class="badge soft">در کلاس خودم</span>'
-                             }
+                                 : '<span class="badge soft">در کلاس خودم</span>';
+                           return `<div class="session-item">
+                             <span>${faWeekday(dt)} ${faDate(dt)}</span>
+                             ${state2}
                            </div>`;
                          })
                          .join('')
                      : '<div class="hint block">جلسه‌ای برای آینده باقی نمانده است.</div>'
                  }
-               </div>`
+               </div>
+               ${
+                 swapRows.length
+                   ? `<div class="sessions-head">جلسه‌های تبادل‌شدهٔ من</div>
+                      <div class="session-list">
+                        ${swapRows
+                          .map(
+                            (r) => `<div class="session-item">
+                              <span>${pairsOf(r)
+                                .map(
+                                  (p) =>
+                                    `${faDate(p.from)} از «${esc(r.from_class)}» ↔ ${faDate(p.to)} از «${esc(
+                                      r.to_class || '—',
+                                    )}»`,
+                                )
+                                .join('<br>')}</span>
+                              <span class="badge ${r.status === 'approved' ? 'ok' : 'warn'}">${
+                                r.status === 'approved'
+                                  ? 'تبادل تأیید شد'
+                                  : r.status === 'coach_pending'
+                                    ? 'در انتظار تأیید مربی'
+                                    : r.swapRole === 'owner'
+                                      ? 'در انتظار پذیرش هم‌رشته'
+                                      : 'در انتظار تأیید مربی'
+                              }</span>
+                            </div>`,
+                          )
+                          .join('')}
+                      </div>`
+                   : ''
+               }`
             : '<div class="hint block">در حال حاضر در هیچ کلاسی ثبت‌نام نیستید.</div>'
         }
       </section>`);
@@ -1757,12 +2427,327 @@ async function renderAthlete() {
     return;
   }
 
-  // صفحهٔ «ثبت‌نام در کلاس»
+  // صفحهٔ «تابلوی تبادل»: کلاس مبدأ، کلاس‌های هم‌رشتهٔ همان مربی و درخواست‌های باز
+  if (state.sub === 'athlete-swap') {
+    const board = await API('/athlete/swap' + (cc ? `?classId=${cc.id}` : ''));
+    const src = board.source;
+    app.innerHTML = shell(`
+      ${subHead('تبادل جلسه', board.policyLabel || '')}
+      ${classPick()}
+      ${
+        board.policy === 'off'
+          ? '<section class="panel"><div class="hint block">تبادل جلسه در این باشگاه غیرفعال است.</div></section>'
+          : !src
+            ? '<section class="panel"><div class="hint block">برای تبادل ابتدا باید در کلاسی ثبت‌نام باشید.</div></section>'
+            : `<section class="panel">
+                 <div class="swap-alert">
+                   کلاس شما: <b>${esc(src.name)}</b> · ${esc(src.sport)} · ${esc(src.schedule)}
+                   <div class="meta">${faNum(src.freeDates.length)} جلسهٔ آزاد برای تبادل</div>
+                 </div>
+                 <div class="hint block">جلسهٔ آزاد یعنی هنوز در هیچ درخواست جابجایی یا تبادلی رزرو نشده است.</div>
+               </section>
+               <section class="panel">
+                 <h3>کلاس‌های هم‌رشتهٔ ${esc(src.coach_name)}</h3>
+                 <div class="hint">درخواست برای «کلاس مقصد» ساخته می‌شود، نه برای یک نفر؛ همهٔ ورزشکاران آن کلاس درخواست را می‌بینند و هر کس مایل باشد قبول می‌کند.</div>
+                 ${
+                   board.targets.length
+                     ? board.targets
+                         .map(
+                           (c) => `<div class="row">
+                             <div class="row-main"><b>${esc(c.name)}</b>
+                               <span class="sub">${esc(c.sport)} · ${esc(c.schedule)}</span>
+                               <span class="sub">${faNum(c.classmates)} ورزشکار در این کلاس</span></div>
+                             <div class="row-side">
+                               <button class="btn small" type="button" data-swap-target="${c.id}" ${
+                                 c.classmates ? '' : 'disabled'
+                               }>${c.classmates ? 'درخواست تبادل' : 'کلاس خالی است'}</button>
+                             </div>
+                           </div>`,
+                         )
+                         .join('')
+                     : '<div class="hint block">کلاس هم‌رشتهٔ دیگری از این مربی برای شما نیست.</div>'
+                 }
+               </section>`
+      }
+      ${
+        (board.openRequests || []).length
+          ? `<section class="panel">
+               <h3>درخواست‌های باز کلاس‌های ${src ? esc(src.coach_name) : ''}</h3>
+               ${board.openRequests.map((r) => requestRow(r, false)).join('')}
+             </section>`
+          : ''
+      }`);
+    bindShell();
+    bindRequestActions(app, renderAthlete);
+    app.querySelectorAll('[data-swap-target]').forEach((btn) => {
+      btn.onclick = () =>
+        goTo({
+          sub: 'athlete-swap-new',
+          classId: src ? src.id : null,
+          swapTargetClass: Number(btn.dataset.swapTarget),
+        });
+    });
+    window.scrollTo({ top: 0 });
+    return;
+  }
+
+  // صفحهٔ «ساخت درخواست تبادل»: یک درخواست برای کلاس مقصد
+  if (state.sub === 'athlete-swap-new') {
+    const board = await API('/athlete/swap' + (cc ? `?classId=${cc.id}` : ''));
+    const src = board.source;
+    const target =
+      src && ((board.targets || []).find((c) => Number(c.id) === Number(state.swapTargetClass)) || board.targets[0]);
+    app.innerHTML = shell(`
+      ${subHead('درخواست تبادل جلسه', target ? `کلاس مقصد: ${target.name}` : '')}
+      ${
+        !src || !target
+          ? '<section class="panel"><div class="hint block">این کلاس دیگر برای تبادل در دسترس نیست؛ از تابلوی تبادل دوباره انتخاب کنید.</div></section>'
+          : `<section class="panel">
+              <form class="form" id="swapForm">
+                <label>کلاس مقصد (هم‌رشتهٔ ${esc(src.coach_name)})
+                  <select id="swapTarget" required>
+                    ${(board.targets || [])
+                      .map(
+                        (c) =>
+                          `<option value="${c.id}" ${
+                            Number(c.id) === Number(target.id) ? 'selected' : ''
+                          }>${esc(c.name)} — ${esc(c.schedule)} (${faNum(c.classmates)} ورزشکار)</option>`,
+                      )
+                      .join('')}
+                  </select>
+                </label>
+                <div class="pair-pick">
+                  <label>۱) جلسه از کلاس شما (مبدأ)
+                    <select id="swapFromDate" required>
+                      ${
+                        src.freeDates.length
+                          ? `<option value="">— انتخاب جلسه —</option>${src.freeDates
+                              .map((dt) => `<option value="${dt}">${faWeekday(dt)} ${faDate(dt)}</option>`)
+                              .join('')}`
+                          : '<option value="">جلسهٔ آزادی ندارید</option>'
+                      }
+                    </select>
+                  </label>
+                  <label>۲) جلسه از کلاس مقصد
+                    <select id="swapToDate" required>
+                      <option value="">— انتخاب جلسه —</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="hint">
+                  از فهرست اول یک جلسه و از فهرست دوم جلسهٔ متناظر را انتخاب کنید؛ همان جفت به ترتیب در فهرست پایین اضافه می‌شود.
+                  جلسه‌ای که جفت شد از فهرست‌ها حذف می‌شود و دیگر قابل انتخاب نیست.
+                </div>
+                <div class="pairs-box" id="swapPairs"></div>
+                <div class="swap-alert" id="swapInfo"></div>
+                <div class="check-row">
+                  <label class="check-box">
+                    <input type="checkbox" id="swapAll">
+                    <span>همهٔ جلسات باقی‌ماندهٔ دو کلاس را یک‌جا تبادل کن</span>
+                  </label>
+                  <div class="hint">
+                    برای وقتی که می‌خواهید کل کلاس را با کلاسی دیگر عوض کنید. تعداد جلسات آزاد دو کلاس باید برابر باشد؛
+                    در این حالت هر جلسهٔ مبدأ با یک جلسهٔ مقصد به ترتیب تاریخ جفت می‌شود.
+                  </div>
+                </div>
+                <label>توضیح برای هم‌رشته‌ها (اختیاری)
+                  <textarea id="swapNote" rows="2" maxlength="400" placeholder="مثلاً: آن روز مسافرتم…"></textarea>
+                </label>
+                <button class="btn" type="submit" id="swapSubmit" ${
+                  src.freeDates.length ? '' : 'disabled'
+                }>ثبت درخواست تبادل</button>
+              </form>
+              <div class="hint">بعد از ثبت، بلافاصله لینک همین درخواست را با دکمه‌های واتساپ/تلگرام برای گروه کلاس می‌فرستید. با قبول یک ورزشکار از کلاس مقصد، ${
+                board.policy === 'auto' ? 'تبادل خودکار نهایی می‌شود' : 'درخواست برای تأیید مربی می‌رود'
+              }؛ ثبت‌نام هیچ‌کدام از دو نفر تغییر نمی‌کند.</div>
+            </section>`
+      }`);
+    bindShell();
+    const form = $('#swapForm');
+    const targetSel = $('#swapTarget');
+    const toSel = $('#swapToDate');
+    const fromSel = $('#swapFromDate');
+    const allBox = $('#swapAll');
+    const swapInfo = $('#swapInfo');
+    const pairsBox = $('#swapPairs');
+    const submitBtn = $('#swapSubmit');
+
+    const pickedTarget = () => (board.targets || []).find((c) => String(c.id) === targetSel.value);
+    // جفت‌های ساخته‌شده، به ترتیب انتخاب کاربر: [{ from, to }]
+    let pairList = [];
+    const dtLabel = (dt) => `${faWeekday(dt)} ${faDate(dt)}`;
+
+    // هر فهرست فقط جلسه‌های جفت‌نشده را نشان می‌دهد تا یک جلسه دو بار انتخاب نشود
+    const fillSelect = (sel, dates, used, emptyText) => {
+      const keep = sel.value;
+      const rest = dates.filter((dt) => !used.has(dt));
+      sel.innerHTML = rest.length
+        ? `<option value="">— انتخاب جلسه —</option>${rest
+            .map((dt) => `<option value="${dt}">${dtLabel(dt)}</option>`)
+            .join('')}`
+        : `<option value="">${emptyText}</option>`;
+      sel.disabled = !rest.length;
+      sel.value = rest.includes(keep) ? keep : '';
+    };
+
+    // فهرست جفت‌ها؛ هر جفت دکمهٔ حذف دارد
+    const paintPairList = () => {
+      if (!pairList.length) {
+        pairsBox.innerHTML =
+          '<div class="hint">هنوز جفتی نساخته‌اید: از فهرست اول یک جلسه از کلاس خودتان و از فهرست دوم یک جلسه از کلاس مقصد انتخاب کنید.</div>';
+        return;
+      }
+      pairsBox.innerHTML =
+        `<div class="hint">${faNum(pairList.length)} جفت، به ترتیب انتخاب:</div>` +
+        pairList
+          .map(
+            (p, i) => `<div class="pair-line">
+              <span class="pair-no">${faNum(i + 1)}</span>
+              <span class="pair-dates"><em class="pair-who">مبدأ</em>${dtLabel(p.from)}</span>
+              <span class="pair-arrow">↔</span>
+              <span class="pair-dates"><em class="pair-who">مقصد</em>${dtLabel(p.to)}</span>
+              <button type="button" class="pair-remove" data-pair-remove="${i}" title="حذف این جفت" aria-label="حذف این جفت">×</button>
+            </div>`,
+          )
+          .join('');
+      pairsBox.querySelectorAll('[data-pair-remove]').forEach((btn) => {
+        btn.onclick = () => {
+          if (allBox) allBox.checked = false;
+          pairList.splice(Number(btn.dataset.pairRemove), 1);
+          paintAll();
+        };
+      });
+    };
+
+    const paintAll = () => {
+      const picked = pickedTarget();
+      const fromDates = src.freeDates || [];
+      const toDates = (picked && picked.freeDates) || [];
+      fillSelect(fromSel, fromDates, new Set(pairList.map((p) => p.from)), 'همهٔ جلسات شما جفت شده است');
+      fillSelect(
+        toSel,
+        toDates,
+        new Set(pairList.map((p) => p.to)),
+        toDates.length ? 'همهٔ جلسات این کلاس جفت شده است' : 'جلسهٔ آزادی در این کلاس نیست',
+      );
+      paintPairList();
+      if (submitBtn) submitBtn.disabled = !pairList.length || !fromDates.length;
+    };
+
+    // انتخاب جلسه از هر دو فهرست، همان جفت را به ترتیب به فهرست اضافه می‌کند
+    const pickPair = () => {
+      const from = fromSel.value;
+      const to = toSel.value;
+      if (from && to) {
+        pairList.push({ from, to });
+        fromSel.value = '';
+        toSel.value = '';
+      }
+      paintAll();
+    };
+
+    // «همهٔ جلسات باقی‌مانده»: همهٔ جفت‌ها یک‌جا ساخته می‌شوند
+    const applyAll = () => {
+      if (!allBox) return;
+      pairList = [];
+      if (allBox.checked) {
+        const picked = pickedTarget();
+        const fromDates = [...(src.freeDates || [])].sort();
+        const toDates = [...((picked && picked.freeDates) || [])].sort();
+        if (!fromDates.length || fromDates.length !== toDates.length) {
+          allBox.checked = false;
+          swapInfo.innerHTML = `برای تبادل همهٔ جلسات، تعداد جلسات آزاد دو کلاس باید برابر باشد (شما ${faNum(
+            fromDates.length,
+          )} و مقصد ${faNum(toDates.length)} جلسه)؛ جفت‌ها را دستی بسازید.`;
+          paintAll();
+          return;
+        }
+        pairList = fromDates.map((dt, i) => ({ from: dt, to: toDates[i] }));
+      }
+      paintAll();
+    };
+
+    const paintTarget = () => {
+      const picked = pickedTarget();
+      pairList = [];
+      if (allBox) allBox.checked = false;
+      swapInfo.innerHTML = picked
+        ? `کلاس <b>${esc(picked.name)}</b> · ${esc(picked.schedule)} · ${faNum(picked.classmates)} ورزشکار`
+        : '';
+      paintAll();
+    };
+    if (form && targetSel) {
+      targetSel.onchange = paintTarget;
+      fromSel.onchange = pickPair;
+      toSel.onchange = pickPair;
+      if (allBox) allBox.onchange = applyAll;
+      paintAll();
+    }
+    if (form) {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = $('#swapSubmit');
+        btn.disabled = true;
+        try {
+          if (!pairList.length) throw new Error('حداقل یک جفت جلسه بسازید');
+          const res = await API('/athlete/requests', {
+            method: 'POST',
+            body: {
+              type: 'swap',
+              classId: src.id,
+              toClassId: Number($('#swapTarget').value),
+              fromSessions: pairList.map((p) => p.from),
+              toSessions: pairList.map((p) => p.to),
+              pairs: pairList.map((p) => ({ from: p.from, to: p.to })),
+              all: !!($('#swapAll') && $('#swapAll').checked),
+              note: $('#swapNote').value,
+            },
+          });
+          toast('درخواست تبادل ثبت شد؛ لینک آن را برای کلاس مقصد بفرستید');
+          goTo({ sub: 'athlete-swap-sent', swapSent: res.id });
+        } catch (err) {
+          toast(err.message, 'err');
+          btn.disabled = false;
+        }
+      };
+    }
+    window.scrollTo({ top: 0 });
+    return;
+  }
+
+  // صفحهٔ «درخواست تبادل ثبت شد»: همان لحظه ارسال به واتساپ/تلگرام و کپی لینک
+  if (state.sub === 'athlete-swap-sent') {
+    const fresh = await API('/athlete/overview');
+    const req = (fresh.requests || []).find((r) => Number(r.id) === Number(state.swapSent));
+    app.innerHTML = shell(`
+      ${subHead('درخواست تبادل ثبت شد', `درخواست شمارهٔ ${faNum(state.swapSent)}`)}
+      ${
+        req
+          ? `<section class="panel">
+               <div class="swap-alert">
+                 <b>حالا آن را برای کلاس مقصد بفرستید</b>
+                 <div class="hint">لینک زیر را در گروه واتساپ یا کانال تلگرام کلاس بفرستید تا هم‌رشته‌هایی که مایل‌اند قبول کنند.</div>
+               </div>
+               ${requestRow(req, false)}
+               <div class="actions wrap-actions">
+                 <button type="button" class="btn ghost small" data-goto="athlete-requests">همهٔ درخواست‌های من</button>
+                 <button type="button" class="btn ghost small" data-back>بازگشت به پنل</button>
+               </div>
+             </section>`
+          : '<section class="panel"><div class="hint block">این درخواست پیدا نشد.</div></section>'
+      }`);
+    bindShell();
+    bindRequestActions(app, renderAthlete);
+    window.scrollTo({ top: 0 });
+    return;
+  }
+
+  // صفحهٔ «ثبت نام کلاس»: انتخاب مربی و کلاس + رزرو و پرداخت شهریه
   if (state.sub === 'athlete-enroll') {
     app.innerHTML = shell(`
-      ${subHead('ثبت‌نام در کلاس', my.length ? `${my.length} کلاس فعال دارید` : 'مربی و کلاس مورد نظر را انتخاب کنید')}
+      ${subHead('ثبت نام کلاس', my.length ? `${faNum(my.length)} کلاس فعال دارید` : 'مربی و کلاس مورد نظر را انتخاب کنید')}
       <section class="panel">
-        <div class="hint block">می‌توانید در هر تعداد کلاس از این باشگاه ثبت‌نام کنید؛ فقط ساعت کلاس‌ها نباید با کلاس‌های فعلی شما تداخل داشته باشد.</div>
+        <div class="hint block">با انتخاب مربی و کلاس، جای شما در آن کلاس <b>رزرو</b> می‌شود و ثبت‌نام نهایی نیست؛ با دکمهٔ «پرداخت شهریه» (کنار ثبت نام کلاس) ثبت‌نام کامل می‌شود.</div>
         <form class="form" id="enrollForm">
           <label>انتخاب مربی
             <select id="enrollCoach" required>
@@ -1782,11 +2767,15 @@ async function renderAthlete() {
             </select>
           </label>
           <div class="full" id="enrollInfo"></div>
-          <button class="btn full" type="submit" id="enrollBtn" disabled>ثبت‌نام در این کلاس</button>
+          <div class="actions wrap-actions full">
+            <button class="btn" type="submit" id="enrollBtn" disabled>ثبت نام کلاس</button>
+            <button class="btn" type="button" id="enrollPayBtn">پرداخت شهریه</button>
+          </div>
         </form>
       </section>`);
     bindShell();
     bindEnroll(d);
+    bindPayButtons();
     window.scrollTo({ top: 0 });
     return;
   }
@@ -1819,16 +2808,38 @@ async function renderAthlete() {
 
   // صفحهٔ «درخواست‌های من»
   if (state.sub === 'athlete-requests') {
+    const created = d.requests || [];
+    const incomingPending = d.incomingSwaps || [];
+    const incomingIds = new Set(incomingPending.map((r) => Number(r.id)));
+    const incomingHistory = (d.incomingSwapHistory || []).filter((r) => !incomingIds.has(Number(r.id)));
     app.innerHTML = shell(`
-      ${subHead('درخواست‌های من', `${d.requests.length} درخواست`)}
+      ${subHead('درخواست‌های من', `${faNum(created.length)} درخواست ساخته‌شده`)}
+      ${
+        incomingPending.length
+          ? `<section class="panel">
+               <h3>درخواست تبادل به کلاس شما (${faNum(incomingPending.length)})</h3>
+               <div class="hint">با انتخاب یکی از جلسات خودتان تبادل را قبول می‌کنید (سیاست باشگاه: ${esc(d.swapPolicyLabel || '')}).</div>
+               ${incomingPending.map((r) => requestRow(r, false)).join('')}
+             </section>`
+          : ''
+      }
+      ${
+        incomingHistory.length
+          ? `<section class="panel"><h3>تبادل‌های دریافتی</h3>
+               ${incomingHistory.map((r) => requestRow(r, false)).join('')}
+             </section>`
+          : ''
+      }
       <section class="panel">
+        <h3>درخواست‌های ساخته‌شده</h3>
         ${
-          d.requests.length
-            ? d.requests.map((r) => requestRow(r, false)).join('')
+          created.length
+            ? created.map((r) => requestRow(r, false)).join('')
             : '<div class="hint block">هنوز درخواستی نساخته‌اید.</div>'
         }
       </section>`);
     bindShell();
+    bindRequestActions(app, renderAthlete);
     window.scrollTo({ top: 0 });
     return;
   }
@@ -1839,7 +2850,22 @@ async function renderAthlete() {
     <section class="stats two">
       ${tile('🎫', totalRemaining, 'جلسهٔ باقی‌مانده', { goto: 'athlete-sessions' })}
       ${tile('📩', pendingCount, 'درخواست', { goto: 'athlete-requests' })}
+      ${tile('🔁', incomingCount, 'تبادل برای کلاس شما', { goto: 'athlete-requests' })}
     </section>
+
+    ${
+      incomingCount
+        ? `<section class="panel">
+             <div class="swap-alert">
+               <b>${faNum(incomingCount)} درخواست تبادل برای کلاس شما</b>
+               <div class="hint">هم‌رشته‌های شما می‌خواهند جلسه‌ها را عوض کنند؛ از «درخواست‌ها» با انتخاب یکی از جلسات خودتان قبول کنید.</div>
+               <div class="actions wrap-actions">
+                 <button class="btn small" type="button" data-goto="athlete-requests">بررسی درخواست‌ها</button>
+               </div>
+             </div>
+           </section>`
+        : ''
+    }
 
     <section class="panel">
       <div class="panel-head">
@@ -1857,6 +2883,7 @@ async function renderAthlete() {
                   <div class="actions wrap-actions">
                     <button type="button" class="btn ghost small" data-goto-class="athlete-sessions" data-class="${c.id}">جلسات این کلاس</button>
                     <button type="button" class="btn ghost small" data-goto-class="athlete-transfer" data-class="${c.id}">جابجایی جلسه / لغو ثبت‌نام</button>
+                    <button type="button" class="btn ghost small" data-goto-class="athlete-swap" data-class="${c.id}">تبادل جلسه</button>
                   </div>
                 </div>`,
               )
@@ -1864,10 +2891,41 @@ async function renderAthlete() {
           : '<div class="hint block">در حال حاضر در هیچ کلاسی ثبت‌نام نیستید.</div>'
       }
       <div class="actions wrap-actions">
-        <button type="button" class="btn" data-goto="athlete-enroll">ثبت‌نام در کلاس دیگر</button>
-        <button type="button" class="btn ghost" data-goto="athlete-requests">درخواست‌ها</button>
+        <button type="button" class="btn" data-goto="athlete-enroll">ثبت نام کلاس</button>
       </div>
     </section>
+
+    ${
+      (d.pendingClasses || []).length
+        ? `<section class="panel">
+             <h3>رزروهای من (${faNum(d.pendingClasses.length)})</h3>
+             ${d.pendingClasses
+               .map((e) => {
+                 const unpaid = e.payment_status === 'unpaid';
+                 const receiptPending = e.payment_status === 'receipt';
+                 return `<div class="row">
+                   <div class="row-main"><b>${esc(e.class_name)}</b>
+                     <span class="sub">مربی: ${esc(e.coach_name)}</span>
+                     <span class="sub">${
+                       unpaid
+                         ? `کلاس رزرو شده — شهریه: ${money(e.fee)} — در انتظار پرداخت`
+                         : receiptPending
+                           ? 'رسید واریز ارسال شده — در انتظار تأیید مدیر یا مربی'
+                           : 'منتظر تأیید مدیر یا مربی'
+                     }</span>
+                   </div>
+                   ${
+                     unpaid || receiptPending
+                       ? `<button type="button" class="btn small" data-pay="${e.id}" data-pay-class="${esc(e.class_name)}" data-pay-fee="${Number(e.fee) || 0}">پرداخت شهریه</button>`
+                       : ''
+                   }
+                 </div>`;
+               })
+               .join('')}
+             <div class="hint">شهریه را می‌توانید آنلاین پرداخت کنید یا تصویر رسید واریز را بفرستید؛ پرداخت آنلاین در درگاه آزمایشی و بدون کسر وجه انجام می‌شود.</div>
+           </section>`
+        : ''
+    }
 
     <section class="panel">
       <div class="panel-head">
@@ -1892,9 +2950,180 @@ async function renderAthlete() {
     </section>
   `);
   bindShell();
+  bindPayButtons();
 }
 
 /* ----------------- جلسه‌های صفحات ورزشکار ----------------- */
+
+// رزرو کلاس (اگر قبلاً رزرو شده باشد همان رزرو برمی‌گردد) و بعد رفتن به درگاه پرداخت شهریه
+async function startTuitionPayment(classId) {
+  let enrollmentId = null;
+  try {
+    const res = await API('/athlete/enroll', { method: 'POST', body: { classId: Number(classId) } });
+    enrollmentId = res.enrollmentId;
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    // احتمالاً همین کلاس از قبل رزرو شده و منتظر پرداخت است
+    const fresh = await API('/athlete/overview');
+    const reserved = (fresh.pendingClasses || []).find((r) => Number(r.class_id) === Number(classId));
+    if (!reserved) throw err;
+    enrollmentId = reserved.id;
+  }
+  if (!enrollmentId) throw new Error('رزرو کلاس ساخته نشد؛ دوباره تلاش کنید');
+  const pay = await API('/payments', { method: 'POST', body: { enrollmentId } });
+  window.location.href = pay.redirectUrl;
+}
+
+// دکمه‌های «پرداخت شهریه» روی رزروهای ورزشکار
+function bindPayButtons() {
+  $$('[data-pay]').forEach((btn) => {
+    btn.onclick = () => {
+      openPaySheet({
+        enrollmentId: Number(btn.dataset.pay),
+        className: btn.dataset.payClass || '',
+        fee: Number(btn.dataset.payFee) || 0,
+      });
+    };
+  });
+}
+
+/* ----------------- روش‌های پرداخت شهریه ----------------- */
+
+function closePaySheet() {
+  const el = $('#paySheet');
+  if (el) el.remove();
+  document.body.classList.remove('sheet-open');
+}
+
+// رزرو کلاس (اگر قبلاً رزرو شده باشد همان رزرو برمی‌گردد)
+async function reserveEnrollment(opts) {
+  if (opts.enrollmentId) return Number(opts.enrollmentId);
+  const res = await API('/athlete/enroll', { method: 'POST', body: { classId: Number(opts.classId) } });
+  if (!res.enrollmentId) throw new Error('رزرو کلاس ساخته نشد؛ دوباره تلاش کنید');
+  return Number(res.enrollmentId);
+}
+
+// پنجرهٔ انتخاب روش پرداخت: پرداخت آنلاین یا بارگذاری تصویر واریز
+function openPaySheet(opts) {
+  closePaySheet();
+  const fee = Number(opts.fee) || 0;
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-backdrop';
+  wrap.id = 'paySheet';
+  wrap.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="پرداخت شهریه">
+      <div class="sheet-head">
+        <div class="sheet-id">
+          <b>پرداخت شهریه</b>
+          <span class="hint plain">${esc(opts.className || '')}${fee > 0 ? ' — ' + money(fee) : ' — بدون شهریه'}</span>
+        </div>
+        <button class="sheet-x" type="button" id="paySheetClose" aria-label="بستن">✕</button>
+      </div>
+      <button class="sheet-item" type="button" id="payOnlineBtn">
+        <span>💳 پرداخت آنلاین از طریق درگاه بانکی</span>
+        <span class="chev">›</span>
+      </button>
+      <button class="sheet-item" type="button" id="payReceiptBtn">
+        <span>🧾 بارگذاری تصویر واریز</span>
+        <span class="chev">›</span>
+      </button>
+      <div class="receipt-box" id="payReceiptBox" hidden>
+        <div class="hint plain">تصویر رسید کارت‌به‌کارت یا فیش بانکی را انتخاب کنید؛ بعد از تأیید مدیر یا مربی ثبت‌نام کامل می‌شود.</div>
+        <input type="file" id="payReceiptFile" accept="image/*">
+        <img id="payReceiptPreview" alt="پیش‌نمایش رسید واریز" hidden>
+        <button class="btn" type="button" id="payReceiptSend" disabled>ارسال رسید</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+  document.body.classList.add('sheet-open');
+
+  wrap.onclick = (e) => {
+    if (e.target === wrap) closePaySheet();
+  };
+  $('#paySheetClose').onclick = closePaySheet;
+
+  let receiptData = '';
+
+  $('#payOnlineBtn').onclick = async (e) => {
+    if (fee <= 0) return toast('این کلاس شهریه ندارد؛ از دکمهٔ «ثبت نام کلاس» استفاده کنید', 'err');
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const enrollmentId = await reserveEnrollment(opts);
+      const pay = await API('/payments', { method: 'POST', body: { enrollmentId } });
+      window.location.href = pay.redirectUrl;
+    } catch (err) {
+      toast(err.message, 'err');
+      btn.disabled = false;
+    }
+  };
+
+  $('#payReceiptBtn').onclick = () => {
+    const box = $('#payReceiptBox');
+    box.hidden = !box.hidden;
+  };
+
+  $('#payReceiptFile').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    const send = $('#payReceiptSend');
+    const preview = $('#payReceiptPreview');
+    receiptData = '';
+    send.disabled = true;
+    if (!file) return;
+    try {
+      receiptData = await compressReceipt(file);
+      preview.src = receiptData;
+      preview.hidden = false;
+      send.disabled = false;
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  $('#payReceiptSend').onclick = async (e) => {
+    if (!receiptData) return toast('اول تصویر رسید را انتخاب کنید', 'err');
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const enrollmentId = await reserveEnrollment(opts);
+      await API('/payments/receipt', { method: 'POST', body: { enrollmentId, image: receiptData } });
+      closePaySheet();
+      toast('رسید واریز ارسال شد؛ بعد از تأیید مدیر یا مربی ثبت‌نام کامل می‌شود');
+      state.sub = null;
+      await renderAthlete();
+    } catch (err) {
+      toast(err.message, 'err');
+      btn.disabled = false;
+    }
+  };
+}
+
+// کوچک‌کردن تصویر رسید در مرورگر تا حجم ارسال کم شود
+function compressReceipt(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !String(file.type).startsWith('image/')) return reject(new Error('فقط تصویر رسید مجاز است'));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 1000;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.7));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('تصویر رسید خوانده نشد'));
+    };
+    img.src = url;
+  });
+}
 
 function bindEnroll(d) {
   const enrollCoach = $('#enrollCoach');
@@ -1902,6 +3131,7 @@ function bindEnroll(d) {
     const classSel = $('#enrollClass');
     const info = $('#enrollInfo');
     const enrollBtn = $('#enrollBtn');
+    const payBtn = $('#enrollPayBtn');
     const coaches = d.coaches || [];
 
     const paintClass = () => {
@@ -1910,13 +3140,17 @@ function bindEnroll(d) {
       if (!k) {
         info.innerHTML = '';
         enrollBtn.disabled = true;
+        payBtn.disabled = false;
         return;
       }
+      const fee = Number(k.fee) || 0;
       // اعلام تداخل ساعت با کلاس‌های فعلی ورزشکار
       const clash = (k.conflicts || [])[0];
       enrollBtn.disabled = !!clash;
+      payBtn.disabled = false;
       info.innerHTML =
         sessionsBox(k) +
+        `<div class="fee-line">${fee > 0 ? `شهریهٔ این کلاس: <b>${money(fee)}</b> — ثبت‌نام بعد از پرداخت کامل می‌شود.` : 'این کلاس شهریه ندارد؛ ثبت‌نام با تأیید مربی کامل می‌شود.'}</div>` +
         (clash
           ? `<div class="hint block">⚠ این کلاس با کلاس «${esc(clash.name)}» مربی ${esc(clash.coach_name)} (${esc(clash.schedule)}) تداخل ساعت دارد؛ در یک ساعت نمی‌توانید در دو کلاس باشید.</div>`
           : '');
@@ -1926,6 +3160,7 @@ function bindEnroll(d) {
       const coach = coaches.find((c) => String(c.id) === enrollCoach.value);
       info.innerHTML = '';
       enrollBtn.disabled = true;
+      payBtn.disabled = false;
       if (!coach || !(coach.classes || []).length) {
         classSel.disabled = true;
         classSel.innerHTML = '<option value="">این مربی کلاسی ندارد</option>';
@@ -1936,9 +3171,10 @@ function bindEnroll(d) {
         .map((k) => {
           const full = k.enrolled >= k.capacity;
           const clash = (k.conflicts || [])[0];
+          const fee = Number(k.fee) || 0;
           const note = full ? ' — ظرفیت پر' : clash ? ` — تداخل با «${esc(clash.name)}»` : '';
           return `<option value="${k.id}" ${full ? 'disabled' : ''}>
-            ${esc(k.name)} — ${esc(classSchedules(k))} (${k.enrolled}/${k.capacity})${note}
+            ${esc(k.name)} — ${esc(classSchedules(k))} (${k.enrolled}/${k.capacity})${fee > 0 ? ` · شهریه ${money(fee)}` : ' · بدون شهریه'}${note}
           </option>`;
         })
         .join('');
@@ -1953,13 +3189,31 @@ function bindEnroll(d) {
       if (!classSel.value) return toast('کلاس مورد نظر را انتخاب کنید', 'err');
       enrollBtn.disabled = true;
       try {
-        await API('/athlete/enroll', { method: 'POST', body: { classId: Number(classSel.value) } });
-        toast('در کلاس ثبت‌نام شدید');
-        await renderAthlete();
+        const res = await API('/athlete/enroll', { method: 'POST', body: { classId: Number(classSel.value) } });
+        if (res.reservation) {
+          toast('کلاس رزرو شد؛ برای تکمیل ثبت‌نام شهریه را پرداخت کنید');
+          state.sub = null;
+          await renderAthlete();
+        } else {
+          toast('درخواست ثبت‌نام ارسال شد؛ منتظر تأیید مدیر باشگاه و مربی');
+          await renderAthlete();
+        }
       } catch (err) {
         toast(err.message, 'err');
         enrollBtn.disabled = false;
       }
+    };
+
+    // دکمهٔ «پرداخت شهریه» کنار ثبت نام کلاس: انتخاب پرداخت آنلاین یا فرستادن تصویر واریز
+    payBtn.onclick = () => {
+      if (!classSel.value) return toast('کلاس مورد نظر را انتخاب کنید', 'err');
+      const coach = coaches.find((c) => String(c.id) === enrollCoach.value);
+      const k = coach && (coach.classes || []).find((x) => String(x.id) === classSel.value);
+      openPaySheet({
+        classId: Number(classSel.value),
+        className: k ? k.name : '',
+        fee: k ? Number(k.fee) || 0 : 0,
+      });
     };
   }
 
@@ -2036,10 +3290,66 @@ function bindTransfer(d, pending, classId) {
 
 /* ---------------- boot ---------------- */
 
+// لینک اشتراک‌گذاری درخواست تبادل: /?r=athlete-ID
+function readDeepLink() {
+  try {
+    const raw = new URLSearchParams(location.search).get('r');
+    const m = /^(athlete|coach)-(\d+)$/.exec(String(raw || ''));
+    return m ? { role: m[1], id: Number(m[2]) } : null;
+  } catch {
+    return null;
+  }
+}
+
+// بازگشت از درگاه پرداخت: /?pay=<id>&status=paid|failed|cancelled
+function readPayResult() {
+  try {
+    const u = new URL(location.search);
+    const id = Number(u.searchParams.get('pay'));
+    if (!id) return null;
+    const status = String(u.searchParams.get('status') || '');
+    u.searchParams.delete('pay');
+    u.searchParams.delete('status');
+    history.replaceState({ sub: null }, '', u.pathname + u.search);
+    return { id, status };
+  } catch {
+    return null;
+  }
+}
+
+function consumePayResult() {
+  const result = state.payResult;
+  state.payResult = null;
+  if (!result) return false;
+  if (result.status === 'paid') toast('شهریه پرداخت شد؛ ثبت‌نام کلاس تکمیل شد');
+  else if (result.status === 'cancelled') toast('پرداخت شهریه لغو شد؛ کلاس شما رزرو مانده است', 'err');
+  else toast('پرداخت شهریه انجام نشد؛ کلاس شما رزرو مانده است', 'err');
+  return false;
+}
+
+function consumeDeepLink() {
+  const link = state.deepLink;
+  state.deepLink = null;
+  if (!link || !state.me) return false;
+  const role = state.me.user.role;
+  if (link.role === 'athlete' && role === 'athlete') {
+    goTo({ sub: 'request-chat', chatRequest: link.id });
+    return true;
+  }
+  if (link.role === 'coach' && role === 'coach') {
+    goTo({ sub: 'coach-requests' });
+    return true;
+  }
+  return false;
+}
+
 (async function boot() {
+  state.deepLink = readDeepLink();
+  state.payResult = readPayResult();
   try {
     state.me = await API('/me');
-    await renderDashboard();
+    consumePayResult();
+    if (!consumeDeepLink()) await renderDashboard();
   } catch {
     state.me = null;
     renderAuth();

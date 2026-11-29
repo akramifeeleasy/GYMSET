@@ -3,7 +3,8 @@
   "compatibilityDate": "2025-06-01",
   "modules": [
     { "name": "src/worker.js", "type": "esm", "path": "./src/worker.js" },
-    { "name": "src/api.js", "type": "esm", "path": "./src/api.js" }
+    { "name": "src/api.js", "type": "esm", "path": "./src/api.js" },
+    { "name": "src/payments.js", "type": "esm", "path": "./src/payments.js" }
   ],
   "assetsDirectory": "./public",
   "spa": true

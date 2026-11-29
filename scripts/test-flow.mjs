@@ -55,6 +55,23 @@ class Client {
   }
 }
 
+// با تأیید یکی از دو طرف (مدیر یا مربی) ثبت‌نام کلاس کامل می‌شود
+async function approveEnrollments(manager) {
+  const m = await manager.call('/manager/overview');
+  for (const e of m.data.pendingEnrollments || []) {
+    await manager.call(`/manager/enrollments/${e.id}/approve`, { method: 'POST' });
+  }
+}
+
+// تأیید از سمت مربی (بدون تأیید مدیر) — برای تست این‌که یک تأیید کافی است
+async function approveByCoach(coach) {
+  const c = await coach.call('/coach/overview');
+  const pending = c.data.pendingEnrollments || [];
+  if (!pending.length) return 0;
+  await coach.call(`/coach/enrollments/${pending[0].id}/approve`, { method: 'POST' });
+  return pending[0].id;
+}
+
 const tag = String(Date.now()).slice(-6);
 const gymCode = `Gym${tag}`;
 let phoneSeq = 0;
@@ -322,8 +339,14 @@ async function main() {
       classId: classA.data.id,
     },
   });
-  check('۴) ورزشکار ثبت‌نام و در کلاس ثبت می‌شود', regAthlete.status === 200 && regAthlete.data.user.role === 'athlete',
+  check('۴) ورزشکار ثبت‌نام می‌کند و ثبت‌نامش در انتظار تأیید می‌ماند',
+    regAthlete.status === 200 && regAthlete.data.user.role === 'athlete',
     JSON.stringify(regAthlete.data));
+  const beforeApproval = await athlete1.call('/athlete/overview');
+  check('تا تأیید یکی از مدیر یا مربی، ثبت‌نام کلاس تکمیل نمی‌شود',
+    beforeApproval.data.currentClass === null && beforeApproval.data.pendingClasses?.length === 1,
+    JSON.stringify(beforeApproval.data.pendingClasses));
+  await approveEnrollments(manager, [coach1, coach2]);
 
   const athleteView = await athlete1.call('/athlete/overview');
   check('ورزشکار کلاس فعلی را می‌بیند', athleteView.data.currentClass?.name === 'کلاس الف', JSON.stringify(athleteView.data.currentClass));
@@ -430,6 +453,17 @@ async function main() {
     regAthlete2.status === 200 && regAthlete3.status === 200,
     JSON.stringify({ a2: regAthlete2.data, a3: regAthlete3.data }));
 
+  // تأیید فقط از طرف مربی (بدون تأیید مدیر) هم ثبت‌نام را تکمیل می‌کند
+  const coachOnlyId = await approveByCoach(coach1);
+  const athleteCoachOnly = await athlete3.call('/athlete/overview');
+  check('تأیید فقط از طرف مربی برای تکمیل ثبت‌نام کافی است',
+    Boolean(coachOnlyId) &&
+      (athleteCoachOnly.data.pendingClasses || []).length === 0 &&
+      athleteCoachOnly.data.currentClass?.name === 'کلاس د',
+    JSON.stringify(athleteCoachOnly.data.pendingClasses));
+
+  await approveEnrollments(manager, [coach1, coach2]);
+
   const athlete4 = new Client('athlete4');
   const overCapacity = await athlete4.call('/auth/register-athlete', {
     method: 'POST',
@@ -490,6 +524,7 @@ async function main() {
       body: { name: 'ورزشکار کلاس ه ' + n, phone: nextPhone(), password: '1234', gymCode: gymCode, coachId: regCoach.data.user.id, classId: classE.data.id },
     });
   }
+  await approveEnrollments(manager, [coach1, coach2]);
   const lowCapacity = await coach1.call(`/coach/classes/${classE.data.id}`, {
     method: 'PUT',
     body: { name: 'کلاس ه', sport: 'بدنسازی', schedules: [{ weekday: 6, time: '12:00' }], capacity: 1, sessions: 4 },
@@ -541,6 +576,7 @@ async function main() {
     freeAthlete.data.coaches.length >= 2 && freeAthlete.data.coaches.some((c) => c.classes.some((k) => k.id === classB.data.id)));
 
   const enroll = await athlete2.call('/athlete/enroll', { method: 'POST', body: { classId: classB.data.id } });
+  await approveEnrollments(manager, [coach1, coach2]);
   const enrolledView = await athlete2.call('/athlete/overview');
   check('ورزشکار از پنل خودش در کلاس مربی و کلاس انتخابی ثبت‌نام می‌کند',
     enroll.status === 200 && enrolledView.data.currentClass?.id === classB.data.id, JSON.stringify(enroll.data));
@@ -550,6 +586,7 @@ async function main() {
 
   const enrollAgain = await athlete2.call('/athlete/enroll', { method: 'POST', body: { classId: classC.data.id } });
   check('ورزشکار در کلاس دوم (مربی دیگر) هم ثبت‌نام می‌کند', enrollAgain.status === 200, JSON.stringify(enrollAgain.data));
+  await approveEnrollments(manager, [coach1, coach2]);
 
   const manyClasses = await athlete2.call('/athlete/overview');
   check('همهٔ کلاس‌های فعال ورزشکار با هم برمی‌گردند',
@@ -575,6 +612,124 @@ async function main() {
 
   const enrollMissing = await athlete1.call('/athlete/enroll', { method: 'POST', body: { classId: 999999 } });
   check('ثبت‌نام در کلاس ناموجود رد می‌شود', enrollMissing.status === 409 || enrollMissing.status === 404);
+
+  // 6.8) ثبت‌نام ورزشکار بدون انتخاب مربی/کلاس + شهریه و پرداخت
+  const athlete5 = new Client('athlete5');
+  const regNoClass = await athlete5.call('/auth/register-athlete', {
+    method: 'POST',
+    body: { name: 'ورزشکار بدون کلاس', phone: nextPhone(), password: '1234', gymCode: gymCode },
+  });
+  const noClassView = await athlete5.call('/athlete/overview');
+  check('ورزشکار بدون انتخاب مربی و کلاس ثبت‌نام می‌شود',
+    regNoClass.status === 200 && noClassView.data.currentClass === null &&
+      (noClassView.data.pendingClasses || []).length === 0,
+    JSON.stringify(regNoClass.data) + JSON.stringify(noClassView.data.pendingClasses));
+  check('ورزشکار بدون کلاس، کلاس‌ها و مربیان باشگاه را در پنلش می‌بیند',
+    noClassView.data.coaches.length >= 2 && noClassView.data.availableClasses.length > 0);
+
+  const classF = await coach1.call('/coach/classes', {
+    method: 'POST',
+    body: { name: 'کلاس شهریه‌دار', sport: 'بدنسازی', weekday: 4, time: '18:30', capacity: 4, sessions: 6, fee: 500000 },
+  });
+  check('مربی کلاس را با شهریه می‌سازد', classF.status === 200, JSON.stringify(classF.data));
+
+  const reserved = await athlete5.call('/athlete/enroll', { method: 'POST', body: { classId: classF.data.id } });
+  check('انتخاب کلاس شهریه‌دار فقط رزرو می‌شود و ثبت‌نام کامل نمی‌شود',
+    reserved.status === 200 && reserved.data.reservation === true && reserved.data.fee === 500000 && !!reserved.data.enrollmentId,
+    JSON.stringify(reserved.data));
+
+  const reservedView = await athlete5.call('/athlete/overview');
+  check('کلاس رزروشده در فهرست رزروهای ورزشکار با شهریه می‌آید',
+    reservedView.data.currentClass === null &&
+      reservedView.data.pendingClasses.some(
+        (e) => e.class_id === classF.data.id && e.payment_status === 'unpaid' && Number(e.fee) === 500000,
+      ),
+    JSON.stringify(reservedView.data.pendingClasses));
+
+  const earlyApprove = await manager.call(`/manager/enrollments/${reserved.data.enrollmentId}/approve`, { method: 'POST' });
+  check('تأیید مدیر بدون پرداخت شهریه ثبت‌نام را کامل نمی‌کند',
+    earlyApprove.status === 409 && /شهریه/.test(earlyApprove.data.error || ''), JSON.stringify(earlyApprove.data));
+
+  const payment = await athlete5.call('/payments', { method: 'POST', body: { enrollmentId: reserved.data.enrollmentId } });
+  check('تراکنش شهریه با درگاه آزمایشی ساخته می‌شود',
+    payment.status === 200 && payment.data.amount === 500000 && payment.data.testMode === true &&
+      /\/api\/payments\/gateway\//.test(payment.data.redirectUrl || ''),
+    JSON.stringify(payment.data));
+
+  const gatewayPage = await fetch(payment.data.redirectUrl);
+  const gatewayHtml = await gatewayPage.text();
+  check('صفحهٔ درگاه پرداخت باز می‌شود و مبلغ را نشان می‌دهد',
+    gatewayPage.ok && /پرداخت آزمایشی/.test(gatewayHtml) && gatewayHtml.includes('۵۰۰'), gatewayPage.status);
+
+  const gatewayPay = await fetch(payment.data.redirectUrl + '/pay', { method: 'POST' });
+  check('پرداخت آزمایشی بدون کسر وجه انجام می‌شود و نتیجه برمی‌گردد',
+    gatewayPay.ok && /status=paid/.test(gatewayPay.url), gatewayPay.url);
+
+  const paidView = await athlete5.call('/athlete/overview');
+  check('بعد از پرداخت شهریه، ثبت‌نام کلاس کامل و کلاس فعال می‌شود',
+    paidView.data.currentClass?.id === classF.data.id &&
+      !(paidView.data.pendingClasses || []).some((e) => e.class_id === classF.data.id),
+    JSON.stringify({ current: paidView.data.currentClass, pending: paidView.data.pendingClasses }));
+
+  const payAgain = await athlete5.call('/payments', { method: 'POST', body: { enrollmentId: reserved.data.enrollmentId } });
+  check('پرداخت دوبارهٔ شهریهٔ همان کلاس رد می‌شود', payAgain.status === 409, JSON.stringify(payAgain.data));
+
+  // ۶.۹) بارگذاری تصویر رسید واریز به جای پرداخت آنلاین
+  const classR = await coach1.call('/coach/classes', {
+    method: 'POST',
+    body: { name: 'کلاس با رسید واریز', sport: 'بدنسازی', weekday: 5, time: '19:30', capacity: 4, sessions: 4, fee: 300000 },
+  });
+  const reserveR = await athlete5.call('/athlete/enroll', { method: 'POST', body: { classId: classR.data.id } });
+  const receiptImg =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const receipt = await athlete5.call('/payments/receipt', {
+    method: 'POST',
+    body: { enrollmentId: reserveR.data.enrollmentId, image: receiptImg },
+  });
+  check('بارگذاری تصویر رسید واریز ثبت می‌شود',
+    receipt.status === 200 && receipt.data.status === 'receipt' && !!receipt.data.receiptId,
+    JSON.stringify(receipt.data));
+
+  const badReceipt = await athlete5.call('/payments/receipt', {
+    method: 'POST',
+    body: { enrollmentId: reserveR.data.enrollmentId, image: 'not-an-image' },
+  });
+  check('فایل غیرتصویری به‌عنوان رسید پذیرفته نمی‌شود', badReceipt.status === 400, JSON.stringify(badReceipt.data));
+
+  const receiptView = await athlete5.call('/athlete/overview');
+  check('رزرو با رسید واریز در انتظار تأیید می‌ماند',
+    receiptView.data.pendingClasses.some(
+      (e) => e.class_id === classR.data.id && e.payment_status === 'receipt' &&
+        Number(e.receipt_id) === Number(receipt.data.receiptId),
+    ),
+    JSON.stringify(receiptView.data.pendingClasses));
+
+  const coachReceiptView = await coach1.call('/coach/overview');
+  const receiptRow = (coachReceiptView.data.pendingEnrollments || []).find(
+    (e) => Number(e.id) === Number(reserveR.data.enrollmentId),
+  );
+  check('رسید واریز در فهرست تأیید مربی دیده می‌شود',
+    !!receiptRow && Number(receiptRow.receipt_id) === Number(receipt.data.receiptId), JSON.stringify(receiptRow));
+
+  const receiptImage = await fetch(`${BASE}/api/payments/receipts/${receipt.data.receiptId}`, {
+    headers: { cookie: coach1.cookie },
+  });
+  check('مربی تصویر رسید را می‌بیند',
+    receiptImage.status === 200 && (receiptImage.headers.get('content-type') || '').startsWith('image/'),
+    receiptImage.status);
+
+  const receiptOther = await fetch(`${BASE}/api/payments/receipts/${receipt.data.receiptId}`, {
+    headers: { cookie: athlete1.cookie },
+  });
+  check('ورزشکار دیگر به تصویر رسید دسترسی ندارد', receiptOther.status === 403, receiptOther.status);
+
+  const receiptApprove = await manager.call(`/manager/enrollments/${reserveR.data.enrollmentId}/approve`, { method: 'POST' });
+  check('تأیید مدیر رسید واریز را به پرداخت تبدیل می‌کند', receiptApprove.status === 200, JSON.stringify(receiptApprove.data));
+
+  const receiptDone = await athlete5.call('/athlete/overview');
+  check('با تأیید رسید، ثبت‌نام کلاس کامل می‌شود',
+    receiptDone.data.myClasses.some((c) => c.id === classR.data.id),
+    JSON.stringify(receiptDone.data.myClasses.map((c) => c.id)));
 
   // 7) محدودیت باشگاه
   const manager2 = new Client('manager2');

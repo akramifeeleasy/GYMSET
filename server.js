@@ -42,7 +42,7 @@ const db = {
   },
 };
 
-const handle = createApp(async () => db);
+const handle = createApp(async () => db, () => process.env);
 
 const server = Bun.serve({
   port: PORT,
