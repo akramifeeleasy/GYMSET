@@ -545,6 +545,12 @@ async function main() {
     coachAthletes.data.athletes.length >= 2 &&
       coachAthletes.data.athletes.some((a) => a.name === 'ورزشکار تست' && a.phone === phones.athlete1),
     JSON.stringify(coachAthletes.data.athletes));
+  check('ورزشکاران مربی به تفکیک کلاس و با وضعیت شهریه می‌آیند',
+    (coachAthletes.data.classAthletes || []).length >= 2 &&
+      coachAthletes.data.classAthletes.every(
+        (r) => r.class_id && r.class_name && r.athlete_id && r.athlete_name && 'fee' in r && 'payment_status' in r,
+      ),
+    JSON.stringify(coachAthletes.data.classAthletes).slice(0, 400));
 
   const athlete3View = await athlete3.call('/athlete/overview');
   const classEView = coachAthletes.data.classes.find((c) => c.id === classE.data.id);
@@ -766,6 +772,22 @@ async function main() {
   check('با تأیید رسید، ثبت‌نام کلاس کامل می‌شود',
     receiptDone.data.myClasses.some((c) => c.id === classR.data.id),
     JSON.stringify(receiptDone.data.myClasses.map((c) => c.id)));
+
+  const coachGrouped = await coach1.call('/coach/overview');
+  const coachClassRows = (coachGrouped.data.classAthletes || []).filter((r) => Number(r.class_id) === Number(classR.data.id));
+  check('در پنل مربی، ورزشکار زیر کلاس خودش با وضعیت «پرداخت‌شده» می‌آید',
+    coachClassRows.length === 1 && coachClassRows[0].class_name === 'کلاس با رسید واریز' &&
+      coachClassRows[0].payment_status === 'paid',
+    JSON.stringify(coachClassRows));
+
+  const managerGrouped = await manager.call('/manager/overview');
+  const managerClassRows = (managerGrouped.data.classAthletes || []).filter(
+    (r) => Number(r.class_id) === Number(classR.data.id),
+  );
+  check('در پنل مدیر، ورزشکار با نام و وضعیت شهریه در دستهٔ کلاس خودش می‌آید',
+    managerClassRows.length === 1 && managerClassRows[0].athlete_name === 'ورزشکار بدون کلاس' &&
+      managerClassRows[0].payment_status === 'paid',
+    JSON.stringify(managerClassRows));
 
   // 7) محدودیت باشگاه
   const manager2 = new Client('manager2');

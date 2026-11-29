@@ -390,7 +390,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۱۳';
+const APP_VERSION = '۱.۱۴';
 
 function shell(content) {
   const u = state.me.user;
@@ -1447,11 +1447,80 @@ function managerSportRow(t) {
   </div>`;
 }
 
+// وضعیت شهریهٔ یک ثبت‌نام، برای نمایش کنار نام ورزشکار
+function payBadge(fee, status) {
+  const st = String(status || '');
+  if (Number(fee || 0) === 0) return '<span class="badge soft">بدون شهریه</span>';
+  if (st === 'paid') return '<span class="badge ok">شهریه پرداخت‌شده</span>';
+  if (st === 'receipt') return '<span class="badge warn">رسید در انتظار تأیید</span>';
+  return '<span class="badge bad">در انتظار پرداخت شهریه</span>';
+}
+
+// ورزشکاران را بر اساس کلاس دسته‌بندی می‌کند (ترتیب کلاس‌ها از سرور می‌آید)
+function classAthleteGroups(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = String(r.class_id);
+    if (!groups.has(key)) groups.set(key, { name: r.class_name, coach: r.coach_name, rows: [] });
+    groups.get(key).rows.push(r);
+  }
+  return [...groups.values()];
+}
+
+function athleteGroupBlock(g, rowFn) {
+  return `
+  <div class="ath-group">
+    <div class="ath-group-head">
+      <div class="row-main"><b>${esc(g.name)}</b><span class="sub">${g.coach ? 'مربی: ' + esc(g.coach) : 'بدون کلاس'}</span></div>
+      <span class="pill soft">${g.rows.length} ورزشکار</span>
+    </div>
+    ${g.rows.map(rowFn).join('')}
+  </div>`;
+}
+
 function managerAthleteRow(a) {
   return `
   <div class="row">
+    <div class="row-main"><b>${esc(a.athlete_name)}</b>
+      <span class="sub" dir="ltr">${esc(a.athlete_phone)}</span></div>
+    <div class="row-side">${payBadge(a.fee, a.payment_status)}</div>
+  </div>`;
+}
+
+function managerNoClassRow(a) {
+  return `
+  <div class="row">
     <div class="row-main"><b>${esc(a.name)}</b>
-      <span class="sub">${esc(a.phone)}${a.class_name ? ' · ' + esc(a.class_name) + ' · مربی: ' + esc(a.coach_name || '—') : ' · بدون کلاس'}</span></div>
+      <span class="sub" dir="ltr">${esc(a.phone)}</span></div>
+    <div class="row-side"><span class="badge soft">بدون ثبت‌نام در کلاس</span></div>
+  </div>`;
+}
+
+// ورزشکاران باشگاه: هر کلاس یک دسته، و ورزشکاران بدون کلاس در دستهٔ آخر
+function managerAthletesBody(d) {
+  const rows = d.classAthletes || [];
+  const inClass = new Set(rows.map((r) => String(r.athlete_id)));
+  const blocks = classAthleteGroups(rows).map((g) => athleteGroupBlock(g, managerAthleteRow));
+  const noClass = (d.athletes || []).filter((a) => !inClass.has(String(a.id)));
+  if (noClass.length) {
+    blocks.push(athleteGroupBlock({ name: 'ورزشکاران بدون کلاس', coach: '', rows: noClass }, managerNoClassRow));
+  }
+  return blocks.length
+    ? `<div class="stack">${blocks.join('')}</div>`
+    : '<div class="hint block">هنوز ورزشکاری در کلاس‌ها ثبت‌نام نکرده است.</div>';
+}
+
+function coachAthleteRow(a) {
+  return `
+  <div class="athlete-item">
+    <div class="row">
+      <div class="row-main"><b>${esc(a.athlete_name)}</b></div>
+      <div class="row-side">${payBadge(a.fee, a.payment_status)}<a class="pill phone" dir="ltr" href="tel:${esc(a.athlete_phone)}">${esc(a.athlete_phone)}</a></div>
+    </div>
+    <div class="actions wrap-actions">
+      <button type="button" class="btn ghost small" data-plan="${a.athlete_id}" data-plan-kind="training">برنامهٔ تمرین${a.training_body ? ' ✓' : ''}</button>
+      <button type="button" class="btn ghost small" data-plan="${a.athlete_id}" data-plan-kind="nutrition">برنامهٔ تغذیه${a.nutrition_body ? ' ✓' : ''}</button>
+    </div>
   </div>`;
 }
 
@@ -1563,7 +1632,7 @@ async function renderManager() {
         title: 'ورزشکاران باشگاه',
         meta: `${d.athletes.length} ورزشکار`,
         body: d.athletes.length
-          ? d.athletes.map(managerAthleteRow).join('')
+          ? managerAthletesBody(d)
           : '<div class="hint block">هنوز ورزشکاری ثبت‌نام نکرده است.</div>',
       },
       'mgr-coaches': {
@@ -1663,23 +1732,10 @@ async function renderCoach() {
       ${subHead('ورزشکاران من', `${d.athletes.length} ورزشکار در کلاس‌های شما`)}
       <section class="panel">
         ${
-          d.athletes.length
-            ? d.athletes
-                .map(
-                  (a) => `
-            <div class="athlete-item">
-              <div class="row">
-                <div class="row-main"><b>${esc(a.name)}</b>
-                  <span class="sub">${esc(a.class_name || 'بدون کلاس')}</span></div>
-                <div class="row-side"><a class="pill phone" dir="ltr" href="tel:${esc(a.phone)}">${esc(a.phone)}</a></div>
-              </div>
-              <div class="actions wrap-actions">
-                <button type="button" class="btn ghost small" data-plan="${a.id}" data-plan-kind="training">برنامهٔ تمرین${a.training_body ? ' ✓' : ''}</button>
-                <button type="button" class="btn ghost small" data-plan="${a.id}" data-plan-kind="nutrition">برنامهٔ تغذیه${a.nutrition_body ? ' ✓' : ''}</button>
-              </div>
-            </div>`,
-                )
-                .join('')
+          (d.classAthletes || []).length
+            ? `<div class="stack">${classAthleteGroups(d.classAthletes)
+                .map((g) => athleteGroupBlock(g, coachAthleteRow))
+                .join('')}</div>`
             : '<div class="hint block">هنوز ورزشکاری در کلاس‌های شما ثبت‌نام نکرده است.</div>'
         }
       </section>`);

@@ -601,6 +601,25 @@ textarea { resize: vertical; min-height: 44px; }
 .row.class-row { align-items: flex-start; }
 .row-actions { display: flex; gap: 6px; }
 
+/* ---------- دسته‌بندی ورزشکاران بر اساس کلاس ---------- */
+.ath-group {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+.ath-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+}
+.ath-group-head b { font-size: 14px; color: var(--accent); }
+.ath-group-head + .row { border-top: 0; }
+.ath-group .row:first-of-type { border-top: 0; }
+
 /* ---------- جلسات و تاریخ‌ها ---------- */
 .sessions {
   margin-top: 8px;

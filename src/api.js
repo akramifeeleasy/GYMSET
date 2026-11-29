@@ -1466,6 +1466,22 @@ async function managerOverview(request, db) {
     .bind(gymId)
     .all();
 
+  // ورزشکاران به تفکیک کلاس، همراه با وضعیت شهریهٔ هر ثبت‌نام (صفحهٔ «ورزشکاران باشگاه»)
+  const classAthletes = await db
+    .prepare(
+      `SELECT c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
+              u.id AS athlete_id, u.name AS athlete_name, u.phone AS athlete_phone,
+              e.fee, e.payment_status
+       FROM enrollments e
+       JOIN classes c ON c.id = e.class_id
+       JOIN users u ON u.id = e.athlete_id
+       JOIN users cu ON cu.id = c.coach_id
+       WHERE c.gym_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
+       ORDER BY c.name, u.name`,
+    )
+    .bind(gymId)
+    .all();
+
   // ثبت‌نام‌هایی که هنوز نه مدیر و نه مربی تأییدشان نکرده‌اند
   const pendingEnrollments = await db
     .prepare(
@@ -1496,6 +1512,7 @@ async function managerOverview(request, db) {
     requests: requests.results || [],
     coaches: coaches.results || [],
     athletes: athletes.results || [],
+    classAthletes: classAthletes.results || [],
     pendingEnrollments: pendingEnrollments.results || [],
     classes: await attachSchedules(db, allClasses.results),
     todayWeekday: tehranWeekday(),
@@ -1558,6 +1575,26 @@ async function coachOverview(request, db) {
     .bind(user.id, user.gym_id, user.id)
     .all();
 
+  // ورزشکاران کلاس‌های این مربی به تفکیک کلاس، همراه با وضعیت شهریهٔ هر ثبت‌نام
+  const classAthletes = await db
+    .prepare(
+      `SELECT c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
+              u.id AS athlete_id, u.name AS athlete_name, u.phone AS athlete_phone,
+              e.fee, e.payment_status,
+              (SELECT p.body FROM athlete_plans p
+                WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_body,
+              (SELECT p.body FROM athlete_plans p
+                WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_body
+       FROM enrollments e
+       JOIN classes c ON c.id = e.class_id
+       JOIN users u ON u.id = e.athlete_id
+       JOIN users cu ON cu.id = c.coach_id
+       WHERE c.gym_id = ? AND c.coach_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
+       ORDER BY c.name, u.name`,
+    )
+    .bind(user.gym_id, user.id)
+    .all();
+
   // ثبت‌نام‌های کلاس‌های این مربی که هنوز هیچ‌کدام از مدیر یا مربی تأییدشان نکرده‌اند
   const pendingEnrollments = await db
     .prepare(
@@ -1586,6 +1623,7 @@ async function coachOverview(request, db) {
     athletesCount: Number(athleteRow?.n || 0),
     classes: classList,
     athletes: athletes.results || [],
+    classAthletes: classAthletes.results || [],
     pendingEnrollments: pendingEnrollments.results || [],
     requests: requests.results || [],
   });
