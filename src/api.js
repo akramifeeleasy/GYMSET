@@ -795,12 +795,14 @@ async function markNotificationsRead(request, db) {
   return json({ ok: true });
 }
 
-// تأیید ثبت‌نام ورزشکار؛ با تأیید هر کدام از مدیر یا مربی، ثبت‌نام تکمیل می‌شود
+// تأیید ثبت‌نام ورزشکار.
+// کلاس دارای شهریه: تأیید مربی دکمهٔ «پرداخت شهریه» را برای ورزشکار روشن می‌کند و ثبت‌نام
+// بعد از پرداخت (آنلاین یا تأیید رسید) تکمیل می‌شود. کلاس بدون شهریه: تأیید، ثبت‌نام را کامل می‌کند.
 async function approveEnrollment(request, db, enrollmentId, role) {
   const user = await requireUser(request, db, role);
   const row = await db
     .prepare(
-      `SELECT e.id, e.athlete_id, e.manager_approved, e.coach_approved, e.payment_status,
+      `SELECT e.id, e.athlete_id, e.manager_approved, e.coach_approved, e.payment_status, e.fee,
               c.name AS class_name, c.coach_id, c.gym_id
        FROM enrollments e JOIN classes c ON c.id = e.class_id
        WHERE e.id = ?`,
@@ -810,10 +812,8 @@ async function approveEnrollment(request, db, enrollmentId, role) {
   if (!row) throw new HttpError(404, 'ثبت‌نام پیدا نشد');
   if (role === 'coach' && row.coach_id !== user.id) throw new HttpError(403, 'این ثبت‌نام در کلاس‌های شما نیست');
   if (role === 'manager' && row.gym_id !== user.gym_id) throw new HttpError(403, 'این ثبت‌نام مربوط به باشگاه شما نیست');
-  // کلاس دارای شهریه، تا پرداخت شهریه تکمیل نمی‌شود
-  if (row.payment_status === 'unpaid') {
-    throw new HttpError(409, 'شهریهٔ این کلاس پرداخت نشده است؛ ثبت‌نام تا پرداخت شهریه تکمیل نمی‌شود');
-  }
+
+  const fee = Math.max(0, Math.round(Number(row.fee) || 0));
 
   // رسید واریز ارسال‌شده با تأیید مدیر یا مربی به منزلهٔ پرداخت شهریه است
   if (row.payment_status === 'receipt') {
@@ -829,7 +829,21 @@ async function approveEnrollment(request, db, enrollmentId, role) {
   if (Number(row[column]) !== 1) {
     await db.prepare(`UPDATE enrollments SET ${column} = 1 WHERE id = ?`).bind(enrollmentId).run();
   }
-  // یک تأیید کافی است: هر کدام از مدیر یا مربی که اول تأیید کند، ثبت‌نام را تکمیل می‌کند
+
+  // شهریهٔ پرداخت‌نشده: تأیید فقط ثبت می‌شود و دکمهٔ پرداخت شهریه برای ورزشکار روشن می‌شود
+  if (fee > 0 && row.payment_status !== 'paid' && row.payment_status !== 'receipt') {
+    const by = role === 'coach' ? 'مربی' : 'مدیر باشگاه';
+    await notifyUsers(db, [row.athlete_id], {
+      kind: 'enrollment',
+      title: 'ثبت‌نام شما تأیید شد — پرداخت شهریه',
+      body: `ثبت‌نام شما در کلاس «${row.class_name}» توسط ${by} تأیید شد؛ حالا می‌توانید شهریه را پرداخت کنید.`,
+    });
+    const payReady = Number(row.coach_approved) === 1 || role === 'coach';
+    return json({ ok: true, completed: false, awaitingPayment: true, payReady });
+  }
+
+  // تأیید نهایی: هر کدام از مدیر یا مربی کافی است
+  await db.prepare('UPDATE enrollments SET manager_approved = 1, coach_approved = 1 WHERE id = ?').bind(enrollmentId).run();
   const by = role === 'coach' ? 'مربی' : 'مدیر باشگاه';
   await notifyUsers(db, [row.athlete_id], {
     kind: 'enrollment',
@@ -1043,6 +1057,7 @@ async function athleteClasses(db, athleteId) {
       `${CLASSES_SELECT}
        JOIN enrollments e ON e.class_id = c.id
        WHERE e.athlete_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
+         AND (e.fee = 0 OR e.payment_status = 'paid')
        ORDER BY e.id`,
     )
     .bind(athleteId)
@@ -1463,7 +1478,8 @@ async function managerOverview(request, db) {
        JOIN users u ON u.id = e.athlete_id
        JOIN classes c ON c.id = e.class_id
        JOIN users cu ON cu.id = c.coach_id
-       WHERE c.gym_id = ? AND (e.manager_approved = 0 AND e.coach_approved = 0)
+       WHERE c.gym_id = ? AND NOT ((e.manager_approved = 1 OR e.coach_approved = 1)
+              AND (e.fee = 0 OR e.payment_status = 'paid'))
        ORDER BY e.id DESC`,
     )
     .bind(gymId)
@@ -1553,7 +1569,7 @@ async function coachOverview(request, db) {
        FROM enrollments e
        JOIN users u ON u.id = e.athlete_id
        JOIN classes c ON c.id = e.class_id
-       WHERE c.coach_id = ? AND (e.manager_approved = 0 AND e.coach_approved = 0)
+       WHERE c.coach_id = ? AND (e.coach_approved = 0 OR e.payment_status = 'receipt')
        ORDER BY e.id DESC`,
     )
     .bind(user.id)
@@ -1873,7 +1889,8 @@ async function athleteOverview(request, db) {
        FROM enrollments e
        JOIN classes c ON c.id = e.class_id
        JOIN users cu ON cu.id = c.coach_id
-       WHERE e.athlete_id = ? AND (e.manager_approved = 0 AND e.coach_approved = 0)
+       WHERE e.athlete_id = ? AND NOT ((e.manager_approved = 1 OR e.coach_approved = 1)
+              AND (e.fee = 0 OR e.payment_status = 'paid'))
        ORDER BY e.id DESC`,
     )
     .bind(user.id)
@@ -1998,17 +2015,22 @@ async function athleteEnroll(request, db) {
     .bind(classId, user.id)
     .first();
   if (already) {
-    // رزرو قبلی که هنوز نه پرداخت شده نه تأیید: همان رزرو برمی‌گردد تا دکمهٔ «پرداخت شهریه» به درگاه برود
-    const stillReserved = Number(already.manager_approved) !== 1 && Number(already.coach_approved) !== 1;
-    if (stillReserved && already.payment_status === 'unpaid') {
+    // رزرو قبلی که ثبت‌نامش کامل نشده (منتظر تأیید یا پرداخت شهریه) همان رزرو برمی‌گردد
+    const alreadyFee = Math.max(0, Math.round(Number(already.fee) || fee));
+    const alreadyPaid = already.payment_status === 'paid';
+    const active =
+      (Number(already.manager_approved) === 1 || Number(already.coach_approved) === 1) &&
+      (alreadyFee === 0 || alreadyPaid);
+    if (!active) {
       return json({
         ok: true,
         classId,
         enrollmentId: already.id,
-        fee: Number(already.fee) || fee,
+        fee: alreadyFee,
         paid: false,
-        reservation: true,
+        reservation: alreadyFee > 0,
         existing: true,
+        awaitingCoach: Number(already.coach_approved) !== 1,
       });
     }
     throw new HttpError(409, 'شما قبلاً در این کلاس ثبت‌نام کرده‌اید');
@@ -2125,6 +2147,10 @@ async function startTuitionPayment(request, db, env) {
 
   const enrollment = await enrollmentForPayment(db, user, enrollmentId);
   if (enrollment.payment_status === 'paid') throw new HttpError(409, 'شهریهٔ این کلاس قبلاً پرداخت شده است');
+  // پرداخت شهریه فقط بعد از تأیید مربی فعال می‌شود
+  if (Number(enrollment.coach_approved) !== 1) {
+    throw new HttpError(409, 'پرداخت شهریه بعد از تأیید مربی فعال می‌شود؛ هنوز مربی ثبت‌نام را تأیید نکرده است');
+  }
 
   const amount = Math.max(0, Math.round(Number(enrollment.fee) || 0));
   if (!amount) throw new HttpError(400, 'برای این کلاس شهریه‌ای ثبت نشده است؛ پرداختی لازم نیست');
@@ -2316,6 +2342,10 @@ async function uploadPaymentReceipt(request, db) {
 
   const enrollment = await enrollmentForPayment(db, user, enrollmentId);
   if (enrollment.payment_status === 'paid') throw new HttpError(409, 'شهریهٔ این کلاس قبلاً پرداخت شده است');
+  // بارگذاری رسید هم فقط بعد از تأیید مربی ممکن است
+  if (Number(enrollment.coach_approved) !== 1) {
+    throw new HttpError(409, 'پرداخت شهریه بعد از تأیید مربی فعال می‌شود؛ هنوز مربی ثبت‌نام را تأیید نکرده است');
+  }
   const amount = Math.max(0, Math.round(Number(enrollment.fee) || 0));
   if (!amount) throw new HttpError(400, 'برای این کلاس شهریه‌ای ثبت نشده است؛ پرداختی لازم نیست');
 

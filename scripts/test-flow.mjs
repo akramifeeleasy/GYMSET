@@ -648,7 +648,30 @@ async function main() {
 
   const earlyApprove = await manager.call(`/manager/enrollments/${reserved.data.enrollmentId}/approve`, { method: 'POST' });
   check('تأیید مدیر بدون پرداخت شهریه ثبت‌نام را کامل نمی‌کند',
-    earlyApprove.status === 409 && /شهریه/.test(earlyApprove.data.error || ''), JSON.stringify(earlyApprove.data));
+    earlyApprove.status === 200 && earlyApprove.data.completed === false && earlyApprove.data.awaitingPayment === true,
+    JSON.stringify(earlyApprove.data));
+
+  const stillReserved = await athlete5.call('/athlete/overview');
+  check('رزرو تأییدشده تا پرداخت شهریه در فهرست رزروها می‌ماند و کلاس فعال نمی‌شود',
+    stillReserved.data.currentClass === null &&
+      stillReserved.data.pendingClasses.some((e) => Number(e.class_id) === Number(classF.data.id)),
+    JSON.stringify({ current: stillReserved.data.currentClass, pending: stillReserved.data.pendingClasses }));
+
+  const payBeforeCoach = await athlete5.call('/payments', { method: 'POST', body: { enrollmentId: reserved.data.enrollmentId } });
+  check('پرداخت شهریه قبل از تأیید مربی رد می‌شود',
+    payBeforeCoach.status === 409 && /مربی/.test(payBeforeCoach.data.error || ''), JSON.stringify(payBeforeCoach.data));
+
+  const coachApproveF = await coach1.call(`/coach/enrollments/${reserved.data.enrollmentId}/approve`, { method: 'POST' });
+  check('مربی ثبت‌نام را تأیید می‌کند و ثبت‌نام بعد از تأیید باز هم منتظر پرداخت می‌ماند',
+    coachApproveF.status === 200 && coachApproveF.data.completed === false && coachApproveF.data.awaitingPayment === true,
+    JSON.stringify(coachApproveF.data));
+
+  const readyView = await athlete5.call('/athlete/overview');
+  check('رزرو بعد از تأیید مربی آمادهٔ پرداخت شهریه است',
+    readyView.data.pendingClasses.some(
+      (e) => Number(e.class_id) === Number(classF.data.id) && Number(e.coach_approved) === 1 && e.payment_status === 'unpaid',
+    ),
+    JSON.stringify(readyView.data.pendingClasses));
 
   const payment = await athlete5.call('/payments', { method: 'POST', body: { enrollmentId: reserved.data.enrollmentId } });
   check('تراکنش شهریه با درگاه آزمایشی ساخته می‌شود',
@@ -682,6 +705,19 @@ async function main() {
   const reserveR = await athlete5.call('/athlete/enroll', { method: 'POST', body: { classId: classR.data.id } });
   const receiptImg =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  const receiptBeforeApproval = await athlete5.call('/payments/receipt', {
+    method: 'POST',
+    body: { enrollmentId: reserveR.data.enrollmentId, image: receiptImg },
+  });
+  check('ارسال رسید واریز قبل از تأیید مربی رد می‌شود',
+    receiptBeforeApproval.status === 409 && /مربی/.test(receiptBeforeApproval.data.error || ''),
+    JSON.stringify(receiptBeforeApproval.data));
+
+  const coachApproveR = await coach1.call(`/coach/enrollments/${reserveR.data.enrollmentId}/approve`, { method: 'POST' });
+  check('مربی ثبت‌نام را برای پرداخت با رسید تأیید می‌کند',
+    coachApproveR.status === 200 && coachApproveR.data.awaitingPayment === true, JSON.stringify(coachApproveR.data));
+
   const receipt = await athlete5.call('/payments/receipt', {
     method: 'POST',
     body: { enrollmentId: reserveR.data.enrollmentId, image: receiptImg },

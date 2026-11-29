@@ -390,7 +390,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۱۲';
+const APP_VERSION = '۱.۱۳';
 
 function shell(content) {
   const u = state.me.user;
@@ -1382,18 +1382,27 @@ async function renderRequestChat() {
 function pendingEnrollmentRow(e, role) {
   const withWhom = role === 'coach' ? 'مدیر باشگاه' : 'مربی';
   const fee = Number(e.fee) || 0;
+  const coachApproved = Number(e.coach_approved) === 1;
   const payLine =
-    e.payment_status === 'unpaid'
-      ? `<span class="sub">شهریه: ${money(fee)} — در انتظار پرداخت</span>`
-      : e.payment_status === 'receipt'
-        ? '<span class="sub">رسید واریز فرستاده شده — با تأیید شما شهریه پرداخت‌شده ثبت می‌شود</span>'
+    e.payment_status === 'receipt'
+      ? '<span class="sub">رسید واریز فرستاده شده — با تأیید شما شهریه پرداخت‌شده ثبت می‌شود</span>'
+      : e.payment_status === 'unpaid'
+        ? `<span class="sub">شهریه: ${money(fee)} — ${
+            coachApproved ? 'پرداخت شهریه برای ورزشکار فعال شد' : 'در انتظار تأیید و بعد پرداخت شهریه'
+          }</span>`
         : '';
+  const completeLine =
+    fee > 0
+      ? coachApproved
+        ? 'ثبت‌نام بعد از پرداخت شهریه تکمیل می‌شود'
+        : 'با تأیید شما دکمهٔ پرداخت شهریه برای ورزشکار روشن می‌شود'
+      : `با تأیید شما یا ${withWhom} تکمیل می‌شود`;
   return `
   <div class="row">
     <div class="row-main"><b>${esc(e.athlete_name)}</b>
       <span class="sub">${esc(e.class_name)}${e.coach_name ? ' · مربی: ' + esc(e.coach_name) : ''}${e.athlete_phone ? ' · ' + esc(e.athlete_phone) : ''}</span>
       ${payLine}
-      <span class="sub">با تأیید شما یا ${withWhom} تکمیل می‌شود</span>
+      <span class="sub">${completeLine}</span>
     </div>
     <div class="row-side">
       ${e.receipt_id ? `<a class="btn ghost small" href="/api/payments/receipts/${e.receipt_id}" target="_blank" rel="noopener">مشاهدهٔ رسید</a>` : ''}
@@ -1408,7 +1417,7 @@ function bindEnrollmentApprovals(root, role, after) {
       btn.disabled = true;
       try {
         const res = await API(`/${role}/enrollments/${btn.dataset.approveEnroll}/approve`, { method: 'POST' });
-        toast('ثبت‌نام تأیید شد');
+        toast(res && res.awaitingPayment ? 'تأیید شد؛ دکمهٔ پرداخت شهریه برای ورزشکار روشن شد' : 'ثبت‌نام تأیید شد');
         await after();
       } catch (err) {
         toast(err.message, 'err');
@@ -1624,7 +1633,7 @@ async function renderManager() {
       (d.pendingEnrollments || []).length
         ? `<section class="panel" id="mgrPendingEnroll">
              <h3>ثبت‌نام‌های در انتظار تأیید شما (${d.pendingEnrollments.length})</h3>
-             <div class="hint">ثبت‌نام با تأیید شما یا مربی کلاس تکمیل می‌شود؛ لازم نیست هر دو تأیید کنید.</div>
+             <div class="hint">با تأیید شما یا مربی کلاس، دکمهٔ «پرداخت شهریه» برای ورزشکار روشن می‌شود و ثبت‌نام بعد از پرداخت تکمیل می‌شود.</div>
              ${d.pendingEnrollments.map((e) => pendingEnrollmentRow(e, 'manager')).join('')}
            </section>`
         : ''
@@ -1877,7 +1886,7 @@ async function renderCoach() {
       (d.pendingEnrollments || []).length
         ? `<section class="panel" id="coachPendingEnroll">
              <h3>ثبت‌نام‌های در انتظار تأیید شما (${d.pendingEnrollments.length})</h3>
-             <div class="hint">ثبت‌نام با تأیید شما یا مدیر باشگاه تکمیل می‌شود؛ لازم نیست هر دو تأیید کنید.</div>
+             <div class="hint">با تأیید شما دکمهٔ «پرداخت شهریه» برای ورزشکار روشن می‌شود؛ ثبت‌نام بعد از پرداخت شهریه تکمیل می‌شود.</div>
              ${d.pendingEnrollments.map((e) => pendingEnrollmentRow(e, 'coach')).join('')}
            </section>`
         : ''
@@ -2518,7 +2527,7 @@ async function renderAthlete() {
                 </label>
                 <div class="pair-pick">
                   <label>۱) جلسه از کلاس شما (مبدأ)
-                    <select id="swapFromDate" required>
+                    <select id="swapFromDate">
                       ${
                         src.freeDates.length
                           ? `<option value="">— انتخاب جلسه —</option>${src.freeDates
@@ -2529,7 +2538,7 @@ async function renderAthlete() {
                     </select>
                   </label>
                   <label>۲) جلسه از کلاس مقصد
-                    <select id="swapToDate" required>
+                    <select id="swapToDate">
                       <option value="">— انتخاب جلسه —</option>
                     </select>
                   </label>
@@ -2747,7 +2756,7 @@ async function renderAthlete() {
     app.innerHTML = shell(`
       ${subHead('ثبت نام کلاس', my.length ? `${faNum(my.length)} کلاس فعال دارید` : 'مربی و کلاس مورد نظر را انتخاب کنید')}
       <section class="panel">
-        <div class="hint block">با انتخاب مربی و کلاس، جای شما در آن کلاس <b>رزرو</b> می‌شود و ثبت‌نام نهایی نیست؛ با دکمهٔ «پرداخت شهریه» (کنار ثبت نام کلاس) ثبت‌نام کامل می‌شود.</div>
+        <div class="hint block">با انتخاب مربی و کلاس، جای شما در آن کلاس <b>رزرو</b> می‌شود. ثبت‌نام بعد از <b>تأیید مربی</b> و پرداخت شهریه کامل می‌شود؛ دکمهٔ «پرداخت شهریه» تا تأیید مربی روشن نمی‌شود.</div>
         <form class="form" id="enrollForm">
           <label>انتخاب مربی
             <select id="enrollCoach" required>
@@ -2850,6 +2859,7 @@ async function renderAthlete() {
     <section class="stats two">
       ${tile('🎫', totalRemaining, 'جلسهٔ باقی‌مانده', { goto: 'athlete-sessions' })}
       ${tile('📩', pendingCount, 'درخواست', { goto: 'athlete-requests' })}
+      ${tile('📋', planCount ? faNum(planCount) : '—', 'برنامه‌های من', { goto: 'athlete-plans' })}
       ${tile('🔁', incomingCount, 'تبادل برای کلاس شما', { goto: 'athlete-requests' })}
     </section>
 
@@ -2900,54 +2910,39 @@ async function renderAthlete() {
         ? `<section class="panel">
              <h3>رزروهای من (${faNum(d.pendingClasses.length)})</h3>
              ${d.pendingClasses
-               .map((e) => {
+                               .map((e) => {
+                 const fee = Number(e.fee) || 0;
+                 const coachApproved = Number(e.coach_approved) === 1;
                  const unpaid = e.payment_status === 'unpaid';
                  const receiptPending = e.payment_status === 'receipt';
+                 const canPay = coachApproved && (unpaid || receiptPending);
+                 const status = receiptPending
+                   ? 'رسید واریز ارسال شده — در انتظار تأیید مدیر یا مربی'
+                   : unpaid && !coachApproved
+                     ? `کلاس رزرو شده — شهریه: ${money(fee)} — در انتظار تأیید مربی`
+                     : unpaid
+                       ? `کلاس رزرو شده — شهریه: ${money(fee)} — در انتظار پرداخت`
+                       : 'در انتظار تأیید مربی';
                  return `<div class="row">
                    <div class="row-main"><b>${esc(e.class_name)}</b>
                      <span class="sub">مربی: ${esc(e.coach_name)}</span>
-                     <span class="sub">${
-                       unpaid
-                         ? `کلاس رزرو شده — شهریه: ${money(e.fee)} — در انتظار پرداخت`
-                         : receiptPending
-                           ? 'رسید واریز ارسال شده — در انتظار تأیید مدیر یا مربی'
-                           : 'منتظر تأیید مدیر یا مربی'
-                     }</span>
+                     <span class="sub">${status}</span>
                    </div>
                    ${
                      unpaid || receiptPending
-                       ? `<button type="button" class="btn small" data-pay="${e.id}" data-pay-class="${esc(e.class_name)}" data-pay-fee="${Number(e.fee) || 0}">پرداخت شهریه</button>`
+                       ? `<button type="button" class="btn small" data-pay="${e.id}" data-pay-class="${esc(e.class_name)}" data-pay-fee="${fee}" ${
+                           canPay ? '' : 'disabled title="پرداخت شهریه بعد از تأیید مربی روشن می‌شود"'
+                         }>پرداخت شهریه</button>`
                        : ''
                    }
                  </div>`;
                })
                .join('')}
-             <div class="hint">شهریه را می‌توانید آنلاین پرداخت کنید یا تصویر رسید واریز را بفرستید؛ پرداخت آنلاین در درگاه آزمایشی و بدون کسر وجه انجام می‌شود.</div>
+             <div class="hint">دکمهٔ «پرداخت شهریه» بعد از تأیید مربی روشن می‌شود؛ شهریه را می‌توانید آنلاین پرداخت کنید یا تصویر رسید واریز را همین‌جا بارگذاری کنید.</div>
            </section>`
         : ''
     }
 
-    <section class="panel">
-      <div class="panel-head">
-        <h3>برنامه‌های من</h3>
-        <span class="badge ${planCount === 2 ? 'ok' : planCount ? 'warn' : 'soft'}">${planCount ? `${faNum(planCount)} برنامه` : 'ثبت نشده'}</span>
-      </div>
-      <div class="plan-line">
-        <div>
-          <b>🏋️ برنامهٔ تمرین</b>
-          <span class="sub">${plans.training ? `آخرین به‌روزرسانی: ${fmtDate(plans.training.updatedAt)}` : 'مربی هنوز ثبت نکرده'}</span>
-        </div>
-      </div>
-      <div class="plan-line">
-        <div>
-          <b>🥗 برنامهٔ تغذیه</b>
-          <span class="sub">${plans.nutrition ? `آخرین به‌روزرسانی: ${fmtDate(plans.nutrition.updatedAt)}` : 'مربی هنوز ثبت نکرده'}</span>
-        </div>
-      </div>
-      <div class="actions wrap-actions">
-        <button type="button" class="btn" data-goto="athlete-plans">مشاهدهٔ برنامه‌ها</button>
-      </div>
-    </section>
   `);
   bindShell();
   bindPayButtons();
@@ -3133,6 +3128,16 @@ function bindEnroll(d) {
     const enrollBtn = $('#enrollBtn');
     const payBtn = $('#enrollPayBtn');
     const coaches = d.coaches || [];
+    // پرداخت شهریه فقط برای رزروی که مربی تأییدش کرده روشن می‌شود
+    const payReadyFor = (classId) => {
+      const resv = (d.pendingClasses || []).find((r) => Number(r.class_id) === Number(classId));
+      return !!(resv && Number(resv.coach_approved) === 1);
+    };
+    const paintPayBtn = (classId) => {
+      const ready = classId ? payReadyFor(classId) : false;
+      payBtn.disabled = !ready;
+      payBtn.title = ready ? '' : 'پرداخت شهریه بعد از تأیید مربی روشن می‌شود';
+    };
 
     const paintClass = () => {
       const coach = coaches.find((c) => String(c.id) === enrollCoach.value);
@@ -3140,17 +3145,21 @@ function bindEnroll(d) {
       if (!k) {
         info.innerHTML = '';
         enrollBtn.disabled = true;
-        payBtn.disabled = false;
+        paintPayBtn(null);
         return;
       }
       const fee = Number(k.fee) || 0;
       // اعلام تداخل ساعت با کلاس‌های فعلی ورزشکار
       const clash = (k.conflicts || [])[0];
       enrollBtn.disabled = !!clash;
-      payBtn.disabled = false;
+      paintPayBtn(k.id);
       info.innerHTML =
         sessionsBox(k) +
-        `<div class="fee-line">${fee > 0 ? `شهریهٔ این کلاس: <b>${money(fee)}</b> — ثبت‌نام بعد از پرداخت کامل می‌شود.` : 'این کلاس شهریه ندارد؛ ثبت‌نام با تأیید مربی کامل می‌شود.'}</div>` +
+        `<div class="fee-line">${
+          fee > 0
+            ? `شهریهٔ این کلاس: <b>${money(fee)}</b> — بعد از تأیید مربی، دکمهٔ پرداخت شهریه روشن می‌شود.`
+            : 'این کلاس شهریه ندارد؛ ثبت‌نام با تأیید مربی کامل می‌شود.'
+        }</div>` +
         (clash
           ? `<div class="hint block">⚠ این کلاس با کلاس «${esc(clash.name)}» مربی ${esc(clash.coach_name)} (${esc(clash.schedule)}) تداخل ساعت دارد؛ در یک ساعت نمی‌توانید در دو کلاس باشید.</div>`
           : '');
@@ -3160,7 +3169,7 @@ function bindEnroll(d) {
       const coach = coaches.find((c) => String(c.id) === enrollCoach.value);
       info.innerHTML = '';
       enrollBtn.disabled = true;
-      payBtn.disabled = false;
+      paintPayBtn(null);
       if (!coach || !(coach.classes || []).length) {
         classSel.disabled = true;
         classSel.innerHTML = '<option value="">این مربی کلاسی ندارد</option>';
@@ -3191,11 +3200,11 @@ function bindEnroll(d) {
       try {
         const res = await API('/athlete/enroll', { method: 'POST', body: { classId: Number(classSel.value) } });
         if (res.reservation) {
-          toast('کلاس رزرو شد؛ برای تکمیل ثبت‌نام شهریه را پرداخت کنید');
+          toast('کلاس رزرو شد؛ بعد از تأیید مربی دکمهٔ «پرداخت شهریه» روشن می‌شود');
           state.sub = null;
           await renderAthlete();
         } else {
-          toast('درخواست ثبت‌نام ارسال شد؛ منتظر تأیید مدیر باشگاه و مربی');
+          toast('درخواست ثبت‌نام ارسال شد؛ منتظر تأیید مربی');
           await renderAthlete();
         }
       } catch (err) {
