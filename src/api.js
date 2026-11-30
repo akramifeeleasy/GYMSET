@@ -4,11 +4,11 @@
 import { paymentConfig, startGatewayPayment, verifyGatewayPayment } from './payments.js';
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS app_meta (
+  `CREATE TABLE app_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
   )`,
-  `CREATE TABLE IF NOT EXISTS gyms (
+  `CREATE TABLE gyms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     address TEXT NOT NULL DEFAULT '',
@@ -18,7 +18,7 @@ const SCHEMA = [
     swap_policy TEXT NOT NULL DEFAULT 'coach',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE TABLE IF NOT EXISTS users (
+  `CREATE TABLE users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     role TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -27,12 +27,12 @@ const SCHEMA = [
     gym_id INTEGER NOT NULL REFERENCES gyms(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE TABLE IF NOT EXISTS coach_sports (
+  `CREATE TABLE coach_sports (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     sport TEXT NOT NULL,
     PRIMARY KEY (user_id, sport)
   )`,
-  `CREATE TABLE IF NOT EXISTS classes (
+  `CREATE TABLE classes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL REFERENCES gyms(id),
     coach_id INTEGER NOT NULL REFERENCES users(id),
@@ -48,14 +48,14 @@ const SCHEMA = [
     fee INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE TABLE IF NOT EXISTS gym_sports (
+  `CREATE TABLE gym_sports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (gym_id, name)
   )`,
-  `CREATE TABLE IF NOT EXISTS class_schedules (
+  `CREATE TABLE class_schedules (
     class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     weekday INTEGER NOT NULL,
     time TEXT NOT NULL,
@@ -63,7 +63,7 @@ const SCHEMA = [
     ordinal INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (class_id, weekday, time)
   )`,
-  `CREATE TABLE IF NOT EXISTS enrollments (
+  `CREATE TABLE enrollments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -75,7 +75,7 @@ const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (class_id, athlete_id)
   )`,
-  `CREATE TABLE IF NOT EXISTS payments (
+  `CREATE TABLE payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL,
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -90,8 +90,8 @@ const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     paid_at TEXT
   )`,
-  `CREATE INDEX IF NOT EXISTS payments_enrollment ON payments (enrollment_id, id)`,
-  `CREATE TABLE IF NOT EXISTS payment_receipts (
+  `CREATE INDEX payments_enrollment ON payments (enrollment_id, id)`,
+  `CREATE TABLE payment_receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL,
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -104,8 +104,8 @@ const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     reviewed_at TEXT
   )`,
-  `CREATE INDEX IF NOT EXISTS payment_receipts_enrollment ON payment_receipts (enrollment_id, id)`,
-  `CREATE TABLE IF NOT EXISTS requests (
+  `CREATE INDEX payment_receipts_enrollment ON payment_receipts (enrollment_id, id)`,
+  `CREATE TABLE requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL,
     athlete_id INTEGER NOT NULL REFERENCES users(id),
@@ -125,20 +125,20 @@ const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     decided_at TEXT
   )`,
-  `CREATE TABLE IF NOT EXISTS request_messages (
+  `CREATE TABLE request_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
     sender_id INTEGER NOT NULL REFERENCES users(id),
     body TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE INDEX IF NOT EXISTS request_messages_thread ON request_messages (request_id, id)`,
-  `CREATE TABLE IF NOT EXISTS sessions (
+  `CREATE INDEX request_messages_thread ON request_messages (request_id, id)`,
+  `CREATE TABLE sessions (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE TABLE IF NOT EXISTS athlete_plans (
+  `CREATE TABLE athlete_plans (
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',
@@ -146,7 +146,7 @@ const SCHEMA = [
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (athlete_id, kind)
   )`,
-  `CREATE TABLE IF NOT EXISTS notifications (
+  `CREATE TABLE notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     gym_id INTEGER NOT NULL DEFAULT 0,
@@ -359,7 +359,7 @@ function ensureDb(db) {
 async function backfillSchedules(db) {
   await db
     .prepare(
-      `INSERT INTO class_schedules (class_id, weekday, time, ordinal)
+      `INSERT OR IGNORE INTO class_schedules (class_id, weekday, time, ordinal)
        SELECT c.id, c.weekday, c.time, 0 FROM classes c
        WHERE NOT EXISTS (SELECT 1 FROM class_schedules s WHERE s.class_id = c.id)`,
     )
@@ -376,148 +376,141 @@ async function migrateTitles(db) {
   await db.prepare('DROP TABLE class_titles').run();
 }
 
-// ستون‌های اضافه‌شده به جدول درخواست‌ها (جابجایی تک‌جلسه‌ای + توضیح ورزشکار)
-async function migrateRequests(db) {
-  const info = await db.prepare('PRAGMA table_info(requests)').all();
-  const names = new Set((info.results || []).map((c) => c.name));
-  const columns = [
-    ['athlete_note', "athlete_note TEXT NOT NULL DEFAULT ''"],
-    ['from_session', "from_session TEXT NOT NULL DEFAULT ''"],
-    ['to_session', "to_session TEXT NOT NULL DEFAULT ''"],
-    ['pairs', "pairs TEXT NOT NULL DEFAULT ''"],
-    ['peer_athlete_id', 'peer_athlete_id INTEGER REFERENCES users(id)'],
-    ['peer_note', "peer_note TEXT NOT NULL DEFAULT ''"],
-    ['peer_decided_at', 'peer_decided_at TEXT'],
-    ['closed_reason', "closed_reason TEXT NOT NULL DEFAULT ''"],
-  ];
-  for (const [name, ddl] of columns) {
-    if (!names.has(name)) await db.prepare(`ALTER TABLE requests ADD COLUMN ${ddl}`).run();
+// ستون‌های اضافه‌شده به جدول‌ها روی دیتابیس‌های قدیمی.
+// برای هر جدول یک PRAGMA و بعد در صورت نیاز ALTERها در یک batch اجرا می‌شوند
+// تا اجرای اول هر ایزولهٔ Worker (محدودیت ۵۰ کوئری D1) کم‌هزینه بماند.
+const MIGRATIONS = [
+  [
+    'requests',
+    [
+      ['athlete_note', "athlete_note TEXT NOT NULL DEFAULT ''"],
+      ['from_session', "from_session TEXT NOT NULL DEFAULT ''"],
+      ['to_session', "to_session TEXT NOT NULL DEFAULT ''"],
+      ['pairs', "pairs TEXT NOT NULL DEFAULT ''"],
+      ['peer_athlete_id', 'peer_athlete_id INTEGER REFERENCES users(id)'],
+      ['peer_note', "peer_note TEXT NOT NULL DEFAULT ''"],
+      ['peer_decided_at', 'peer_decided_at TEXT'],
+      ['closed_reason', "closed_reason TEXT NOT NULL DEFAULT ''"],
+    ],
+    // جابجایی تک‌جلسه‌ای + توضیح ورزشکار
+  ],
+  [
+    'classes',
+    [
+      ['start_date', "start_date TEXT NOT NULL DEFAULT ''"],
+      ['end_date', "end_date TEXT NOT NULL DEFAULT ''"],
+      ['end_time', "end_time TEXT NOT NULL DEFAULT ''"],
+      ['fee', 'fee INTEGER NOT NULL DEFAULT 0'],
+    ],
+    // تاریخ شروع/پایان دورهٔ کلاس و شهریه
+  ],
+  [
+    'class_schedules',
+    [['end_time', "end_time TEXT NOT NULL DEFAULT ''"]],
+    // ساعت پایان هر روزِ کلاس
+  ],
+  [
+    'gyms',
+    [
+      ['mobile', "mobile TEXT NOT NULL DEFAULT ''"],
+      // سیاست تأیید تبادل جلسه: coach | auto | off
+      ['swap_policy', "swap_policy TEXT NOT NULL DEFAULT 'coach'"],
+    ],
+    // موبایل باشگاه و سیاست تبادل
+  ],
+  [
+    'enrollments',
+    [
+      // ثبت‌نام‌های قبلی تأییدشده به حساب می‌آیند؛ ثبت‌نام‌های تازه با تأیید مدیر یا مربی کامل می‌شوند
+      ['manager_approved', 'manager_approved INTEGER NOT NULL DEFAULT 1'],
+      ['coach_approved', 'coach_approved INTEGER NOT NULL DEFAULT 1'],
+      ['fee', 'fee INTEGER NOT NULL DEFAULT 0'],
+      ['payment_status', "payment_status TEXT NOT NULL DEFAULT ''"],
+      ['paid_at', 'paid_at TEXT'],
+    ],
+  ],
+];
+
+async function migrateColumns(db) {
+  for (const [table, columns] of MIGRATIONS) {
+    const info = await db.prepare(`PRAGMA table_info(${table})`).all();
+    const names = new Set((info.results || []).map((c) => c.name));
+    const missing = columns.filter(([name]) => !names.has(name));
+    if (missing.length) {
+      await db.batch(missing.map(([, ddl]) => db.prepare(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)));
+    }
   }
 }
 
-// ستون‌های تاریخ شروع و پایان دورهٔ کلاس (برای دیتابیس‌های ساخته‌شده پیش از این قابلیت)
-async function migrateClasses(db) {
-  const info = await db.prepare('PRAGMA table_info(classes)').all();
-  const names = new Set((info.results || []).map((c) => c.name));
-  const columns = [
-    ['start_date', "start_date TEXT NOT NULL DEFAULT ''"],
-    ['end_date', "end_date TEXT NOT NULL DEFAULT ''"],
-    ['end_time', "end_time TEXT NOT NULL DEFAULT ''"],
-    ['fee', 'fee INTEGER NOT NULL DEFAULT 0'],
-  ];
-  for (const [name, ddl] of columns) {
-    if (!names.has(name)) await db.prepare(`ALTER TABLE classes ADD COLUMN ${ddl}`).run();
-  }
-}
-
-// ستون‌های ساعت پایان کلاس و موبایل باشگاه (دیتابیس‌های قدیمی‌تر)
-async function migrateSchedules(db) {
-  const info = await db.prepare('PRAGMA table_info(class_schedules)').all();
-  const names = new Set((info.results || []).map((c) => c.name));
-  if (!names.has('end_time')) {
-    await db.prepare("ALTER TABLE class_schedules ADD COLUMN end_time TEXT NOT NULL DEFAULT ''").run();
-  }
-}
-
-async function migrateGyms(db) {
-  const info = await db.prepare('PRAGMA table_info(gyms)').all();
-  const names = new Set((info.results || []).map((c) => c.name));
-  if (!names.has('mobile')) {
-    await db.prepare("ALTER TABLE gyms ADD COLUMN mobile TEXT NOT NULL DEFAULT ''").run();
-  }
-  // سیاست تأیید تبادل جلسه: coach | auto | off
-  if (!names.has('swap_policy')) {
-    await db.prepare("ALTER TABLE gyms ADD COLUMN swap_policy TEXT NOT NULL DEFAULT 'coach'").run();
-  }
-}
-
-// ثبت‌نام‌های قبلی تأییدشده به حساب می‌آیند؛ ثبت‌نام‌های تازه با تأیید مدیر یا مربی کامل می‌شوند
-async function migrateEnrollments(db) {
-  const info = await db.prepare('PRAGMA table_info(enrollments)').all();
-  const names = new Set((info.results || []).map((c) => c.name));
-  const columns = [
-    ['manager_approved', 'manager_approved INTEGER NOT NULL DEFAULT 1'],
-    ['coach_approved', 'coach_approved INTEGER NOT NULL DEFAULT 1'],
-    ['fee', 'fee INTEGER NOT NULL DEFAULT 0'],
-    ['payment_status', "payment_status TEXT NOT NULL DEFAULT ''"],
-    ['paid_at', 'paid_at TEXT'],
-  ];
-  for (const [name, ddl] of columns) {
-    if (!names.has(name)) await db.prepare(`ALTER TABLE enrollments ADD COLUMN ${ddl}`).run();
-  }
-}
-
-async function init(db) {
-  for (const sql of SCHEMA) await db.prepare(sql).run();
-  await migrateRequests(db);
-  await migrateClasses(db);
-  await migrateSchedules(db);
-  await migrateGyms(db);
-  await migrateEnrollments(db);
-  // داده‌های نمونه فقط یک‌بار (روی دیتابیس خالی و بدون نشانهٔ seed) ساخته می‌شوند
+async function init(db, log = () => {}) {
+  // همهٔ دستورهای ساخت جدول در یک batch اجرا می‌شوند:
+  // هم سریع‌تر است و هم روی پلن رایگان D1 (سقف ۵۰ کوئری در هر اجرای Worker) جا می‌شود.
+  // به همین دلیل SCHEMA بدون «IF NOT EXISTS» است و فقط وقتی اجرا می‌شود که جدول‌ها نباشند.
+  const hasSchema = await db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'app_meta'")
+    .first();
+  if (!hasSchema) await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
+  log('schema');
+  await migrateColumns(db);
+  log('migrate');
+  // داده‌های نمونه فقط یک‌بار (روی دیتابیس خالی و بدون نشانهٔ seed) ساخته می‌شوند.
+  // app_meta در همین تراکنش ساخته شده، پس نبودِ نشانهٔ seed خودش یعنی «دیتابیس خالی است».
   const seeded = await db.prepare("SELECT value FROM app_meta WHERE key = 'seeded'").first();
-  const row = await db.prepare('SELECT COUNT(*) AS n FROM users').first();
-  if (!seeded && (!row || Number(row.n) === 0)) await seed(db);
+  if (!seeded) await seed(db);
+  log('seed');
   await migrateTitles(db);
-  await backfillSchedules(db);
+  // backfill برنامه‌ها + نشانهٔ آماده بودن دیتابیس، هر دو در یک batch
+  await db.batch([
+    db.prepare(
+      `INSERT OR IGNORE INTO class_schedules (class_id, weekday, time, ordinal)
+       SELECT c.id, c.weekday, c.time, 0 FROM classes c
+       WHERE NOT EXISTS (SELECT 1 FROM class_schedules s WHERE s.class_id = c.id)`,
+    ),
+    db.prepare("INSERT INTO app_meta (key, value) VALUES ('ready', '1') ON CONFLICT(key) DO NOTHING"),
+  ]);
+  log('titles+ready');
   // درخواست‌های معلقی که جلسه‌شان گذشته است منقضی می‌شوند تا جلسه قفل نماند
   await expireStaleRequests(db);
 }
 
 async function seed(db) {
   const password = await hashPassword('1234');
-  await db
-    .prepare("INSERT INTO app_meta (key, value) VALUES ('seeded', '1') ON CONFLICT(key) DO UPDATE SET value = '1'")
-    .run();
-
-  const gym = await db
-    .prepare('INSERT INTO gyms (name, address, phone, code) VALUES (?, ?, ?, ?)')
-    .bind('باشگاه جیم‌فیت', 'تهران، خیابان ولیعصر، پلاک ۱۲', '02188887777', 'GYMFIT')
-    .run();
-  const gymId = gym.meta.last_row_id;
-
-  const addUser = async (role, name, phone) => {
-    const r = await db
-      .prepare('INSERT INTO users (role, name, phone, password, gym_id) VALUES (?, ?, ?, ?, ?)')
-      .bind(role, name, phone, password, gymId)
-      .run();
-    return r.meta.last_row_id;
-  };
-
-  await addUser('manager', 'علی رضایی', '09120000001');
-  const coach1 = await addUser('coach', 'سارا محمدی', '09120000002');
-  const coach2 = await addUser('coach', 'رضا کریمی', '09120000003');
-  const athlete1 = await addUser('athlete', 'مهدی احمدی', '09120000004');
-  const athlete2 = await addUser('athlete', 'نگار حسینی', '09120000005');
-
+  const userInsert = db.prepare(
+    'INSERT INTO users (id, role, name, phone, password, gym_id) VALUES (?, ?, ?, ?, ?, ?)',
+  );
+  // شناسه‌ها صریح داده می‌شوند تا دادهٔ نمونهٔ پایه با یک batch (یک کوئری) ساخته شود،
+  // چون اجرای اول روی پلن رایگان D1 سقف ۵۰ کوئری در هر invocation دارد.
+  const [gymId, , coach1, coach2, athlete1, athlete2] = [1, 0, 2, 3, 4, 5];
   await db.batch([
+    db.prepare("INSERT INTO app_meta (key, value) VALUES ('seeded', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"),
+    db
+      .prepare('INSERT INTO gyms (id, name, address, phone, code) VALUES (?, ?, ?, ?, ?)')
+      .bind(gymId, 'باشگاه جیم‌فیت', 'تهران، خیابان ولیعصر، پلاک ۱۲', '02188887777', 'GYMFIT'),
+    userInsert.bind(1, 'manager', 'علی رضایی', '09120000001', password, gymId),
+    userInsert.bind(coach1, 'coach', 'سارا محمدی', '09120000002', password, gymId),
+    userInsert.bind(coach2, 'coach', 'رضا کریمی', '09120000003', password, gymId),
+    userInsert.bind(athlete1, 'athlete', 'مهدی احمدی', '09120000004', password, gymId),
+    userInsert.bind(athlete2, 'athlete', 'نگار حسینی', '09120000005', password, gymId),
     db.prepare('INSERT INTO coach_sports (user_id, sport) VALUES (?, ?)').bind(coach1, 'بدنسازی'),
     db.prepare('INSERT INTO coach_sports (user_id, sport) VALUES (?, ?)').bind(coach1, 'یوگا'),
     db.prepare('INSERT INTO coach_sports (user_id, sport) VALUES (?, ?)').bind(coach2, 'فوتبال'),
     db.prepare('INSERT INTO coach_sports (user_id, sport) VALUES (?, ?)').bind(coach2, 'بسکتبال'),
+    // رشته‌های تعریف‌شدهٔ مدیر باشگاه نمونه (فهرست ثبت‌نام مربی و ساخت کلاس از همین‌جا خوانده می‌شود)
+    db.prepare("INSERT INTO gym_sports (gym_id, name) VALUES (?, 'بدنسازی')").bind(gymId),
+    db.prepare("INSERT INTO gym_sports (gym_id, name) VALUES (?, 'یوگا')").bind(gymId),
+    db.prepare("INSERT INTO gym_sports (gym_id, name) VALUES (?, 'فوتبال')").bind(gymId),
+    db.prepare("INSERT INTO gym_sports (gym_id, name) VALUES (?, 'بسکتبال')").bind(gymId),
   ]);
 
-  // رشته‌های تعریف‌شدهٔ مدیر باشگاه نمونه (فهرست ثبت‌نام مربی و ساخت کلاس از همین‌جا خوانده می‌شود)
-  await db.batch(
-    ['بدنسازی', 'یوگا', 'فوتبال', 'بسکتبال'].map((name) =>
-      db.prepare('INSERT INTO gym_sports (gym_id, name) VALUES (?, ?)').bind(gymId, name),
-    ),
+  const [k1, , k3] = [1, 2, 3];
+  const classInsert = db.prepare(
+    'INSERT INTO classes (id, gym_id, coach_id, sport, name, weekday, time, capacity, sessions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
-
-  const addClass = async (coach, sport, name, weekday, time, capacity, sessions) => {
-    const r = await db
-      .prepare('INSERT INTO classes (gym_id, coach_id, sport, name, weekday, time, capacity, sessions) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(gymId, coach, sport, name, weekday, time, capacity, sessions)
-      .run();
-    return r.meta.last_row_id;
-  };
-
-  const k1 = await addClass(coach1, 'بدنسازی', 'بدنسازی صبح', 0, '08:00', 12, 8);
-  await addClass(coach1, 'یوگا', 'یوگا عصر', 2, '18:30', 10, 10);
-  const k3 = await addClass(coach2, 'فوتبال', 'فوتبال نوجوانان', 1, '17:00', 16, 12);
-  await addClass(coach2, 'بسکتبال', 'بسکتبال پایه', 3, '19:00', 12, 10);
-
   await db.batch([
+    classInsert.bind(k1, gymId, coach1, 'بدنسازی', 'بدنسازی صبح', 0, '08:00', 12, 8),
+    classInsert.bind(2, gymId, coach1, 'یوگا', 'یوگا عصر', 2, '18:30', 10, 10),
+    classInsert.bind(k3, gymId, coach2, 'فوتبال', 'فوتبال نوجوانان', 1, '17:00', 16, 12),
+    classInsert.bind(4, gymId, coach2, 'بسکتبال', 'بسکتبال پایه', 3, '19:00', 12, 10),
     db
       .prepare('INSERT INTO enrollments (class_id, athlete_id, manager_approved, coach_approved) VALUES (?, ?, 1, 1)')
       .bind(k1, athlete1),
@@ -720,15 +713,17 @@ async function expireStaleRequests(db) {
        WHERE status IN ('pending', 'peer_pending', 'coach_pending')`,
     )
     .all();
-  for (const row of rows.results || []) {
-    const stale = requestPairs(row).some((p) => (p.from && p.from < today) || (p.to && p.to < today));
-    if (!stale) continue;
+  const staleIds = (rows.results || [])
+    .filter((row) => requestPairs(row).some((p) => (p.from && p.from < today) || (p.to && p.to < today)))
+    .map((row) => row.id);
+  if (staleIds.length) {
     await db
       .prepare(
         `UPDATE requests SET status = 'expired', closed_reason = 'expired'
-         WHERE id = ? AND status IN ('pending', 'peer_pending', 'coach_pending')`,
+         WHERE status IN ('pending', 'peer_pending', 'coach_pending')
+           AND id IN (${staleIds.map(() => '?').join(', ')})`,
       )
-      .bind(row.id)
+      .bind(...staleIds)
       .run();
   }
 }
@@ -2981,6 +2976,13 @@ async function setSwapPolicy(request, db) {
 /* ------------------------------------------------------------------ */
 /* router                                                              */
 /* ------------------------------------------------------------------ */
+
+// آماده‌سازی دیتابیس (schema، مهاجرت ستون‌ها، دادهٔ نمونه) — یک‌بار در هر ایزولهٔ Worker
+export async function initDb(db, log = () => {}) {
+  if (!db) throw new Error('binding DB متصل نشده است');
+  if (!ready) ready = init(db, log);
+  return ready;
+}
 
 export function createApp(getDb, getEnv = () => ({})) {
   return async function handle(request) {

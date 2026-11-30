@@ -82,6 +82,7 @@
 
 | نسخه | تغییر اصلی |
 |---|---|
+| ۱.۱۵ | استقرار پایدار روی Cloudflare: ساخت جدول‌ها/مهاجرت/دادهٔ نمونه با `batch` (زیر سقف ۵۰ کوئری پلن رایگان)، رفع باگ ناوبری `/api/*` با `run_worker_first` |
 | ۱.۱۴ | صفحهٔ «ورزشکاران» در پنل مدیر و مربی: دسته‌بندی بر اساس کلاس و نمایش وضعیت پرداخت شهریه کنار نام هر ورزشکار |
 | ۱.۱۳ | تأیید مربی قبل از پرداخت شهریه (دکمهٔ پرداخت بعد از تأیید روشن می‌شود) + کاشی «برنامه‌های من» در پنل ورزشکار |
 | ۱.۱۲ | بارگذاری تصویر واریز + پنجرهٔ دوگزینهٔای پرداخت، دکمهٔ شهریهٔ همیشه‌روشن و همرنگ ثبت‌نام |
@@ -95,7 +96,7 @@
 
 آدرس پیش‌نمایش:
 
-**https://site-rbayak-preview.freebuff.site**
+**https://gymset.<account>.workers.dev** (بعد از اجرای مراحل بخش «استقرار روی Cloudflare»)
 
 همین لینک را روی هر سه گوشی/مرورگر باز کنید. دیتابیس آنلاین Cloudflare D1 است و
 داده‌ها بین همهٔ دستگاه‌ها مشترک است.
@@ -155,9 +156,11 @@ src/worker.js      ورودی Cloudflare Workers (API + فایل‌های است
 server.js          ورودی Bun + SQLite برای اجرای محلی (همان منطق)
 scripts/test-flow.mjs  تست سناریوی کامل سه‌نقشه
 wrangler.jsonc     تنظیمات اجرای محلی روی Workers
-sites.json         مانیفست استقرار روی Freebuff Sites (Cloudflare Workers + D1)
+sites.json         مانیفست قدیمی استقرار روی Freebuff Sites (تاریخی؛ برای Cloudflare لازم نیست)
 ```
 
+- **آماده‌سازی دیتابیس:** تابع `initDb` در `src/api.js` یک‌بار در هر ایزولهٔ Worker اجرا می‌شود و
+  ساخت جدول‌ها، مهاجرت ستون‌ها و دادهٔ نمونه را با `batch` انجام می‌دهد (زیر سقف ۵۰ کوئری پلن رایگان D1).
 - **دیتابیس:** SQLite؛ روی هاست Cloudflare D1 و به‌صورت محلی فایل SQLite. جدول‌ها:
   `app_meta`, `gyms`, `users`, `coach_sports`, `gym_sports`, `classes`, `class_schedules`, `enrollments`,
   `payments`, `payment_receipts`, `requests`, `request_messages`, `athlete_plans`, `notifications`, `sessions`.
@@ -188,24 +191,116 @@ sites.json         مانیفست استقرار روی Freebuff Sites (Cloudfla
 - تأیید «درخواست لغو» ثبت‌نام ورزشکار را از آن کلاس حذف می‌کند.
 - مربی فقط در رشته‌هایی که تدریس می‌کند می‌تواند کلاس بسازد (کنترل در سرور).
 
-## استقرار روی اینترنت (آنچه انجام شده)
+## استقرار روی Cloudflare (Workers + D1) — قدم‌به‌قدم
 
-هاست: **Freebuff Sites / Cloudflare Workers** و دیتابیس **D1** (SQLite مدیریت‌شده).
-هیچ متغیر محیطی لازم نیست؛ اتصال D1 با نام `DB` به Worker بسته می‌شود و کوکی نشست
-روی همان دامنه کار می‌کند.
+اپ عمداً روی **Cloudflare Workers + D1** نوشته شده؛ نه یک سرور Node دائمی. یعنی استاتیک‌ها از
+شبکهٔ لبه سرو می‌شوند و API روی همان Worker اجرا می‌شود. برای همین **کلودفلیر انتخاب درست** است
+(جای دیگر یعنی برگشتن به یک VPS با سرور Node که دوباره باید نگهداری شود).
 
-- ساخت دیتابیس: `sites_add_storage` با نوع `d1` و نام `DB` (یک‌بار در محیط preview).
-- استقرار: `sites_deploy` با مانیفست `sites.json`.
-- برای تولید (production) هم همان مراحل با محیط `production` تکرار می‌شود.
+### پیش‌نیاز
 
-اجرای مجدد پس از تغییر کد:
+1. حساب Cloudflare (پلن Free کافی است).
+2. یک دامنه یا زیردامنه (مثلاً `gym.yourdomain.com`) که در Cloudflare باشد — برای «Custom Domain»
+   لازم است. اگر دامنه نداری، آدرس `*.workers.dev` هم کار می‌کند (پیش‌فرض و رایگان).
+3. Node.js 18+ روی سیستم خودت.
+
+### مرحله ۱ — نصب و ورود
 
 ```bash
-# محلی
-bun server.js
-# استقرار روی Workers با wrangler (نیازمند حساب Cloudflare و database_id واقعی)
+npm install
+npx wrangler login      # مرورگر باز می‌شود و به حساب Cloudflare وصل می‌شوی
+```
+
+### مرحله ۲ — ساخت دیتابیس D1
+
+```bash
+npx wrangler d1 create gymset-db --location weur
+```
+
+خروجی یک `database_id` می‌دهد؛ همان را در `wrangler.jsonc` جای مقدار
+`00000000-0000-0000-0000-000000000000` بگذار:
+
+```jsonc
+"d1_databases": [
+  { "binding": "DB", "database_name": "gymset-db", "database_id": "<همین شناسه>" }
+]
+```
+
+(`--location weur` یعنی دیتابیس در اروپای غربی ساخته شود؛ برای کاربران ایران/اروپا مناسب‌ترین است.
+مقادیر دیگر: `eeur`, `apac`, `oc`, `wnam`, `enam`.)
+
+> **نکتهٔ مهم:** تقویم و تاریخ‌ها همه شمسی و بر اساس تاریخ **UTC** محاسبه می‌شوند، پس با
+> `--location weur` ساعت Worker و ساعت دیتابیس هر دو UTC می‌مانند و جابه‌جایی روز رخ نمی‌دهد.
+
+### مرحله ۳ — جدول‌ها
+
+جدول‌ها و دادهٔ نمونه **خودکار** در اولین درخواست به API از داخل Worker ساخته می‌شوند
+(تابع `initDb` با `batch`، تا زیر سقف کوئری پلن رایگان بماند). پس نیازی به اجرای دستی SQL نیست.
+اگر خواستی از قبل و از روی سیستم خودت هم بسازی:
+
+```bash
+npx wrangler d1 execute gymset-db --remote --file=./schema.sql   # اختیاری
+```
+
+### مرحله ۴ — استقرار
+
+```bash
 npx wrangler deploy
 ```
+
+خروجی آدرسی مثل `https://gymset.<account>.workers.dev` می‌دهد. همان را باز کن؛ اولین بار
+دیتابیس ساخته و seed می‌شود و می‌توانی با حساب‌های نمونه (بخش «دادهٔ نمونه») وارد شوی.
+
+### مرحله ۵ — دامنهٔ اختصاصی (اختیاری ولی توصیه‌شده)
+
+در داشبورد Cloudflare → Workers & Pages → Worker «gymset» → **Settings → Domains & Routes →
+Add → Custom Domain** و مثلاً `gym.yourdomain.com` را اضافه کن. کلودفلیر خودش رکورد DNS و
+گواهی SSL را می‌سازد. یا با wrangler در `wrangler.jsonc`:
+
+```jsonc
+"routes": [{ "pattern": "gym.yourdomain.com", "custom_domain": true }]
+```
+
+> کوکی نشست `SameSite=Lax` است و روی همان دامنه کار می‌کند؛ پس حتماً اپ و API روی **یک** دامنه باشند.
+
+### مرحله ۶ — درگاه پرداخت واقعی (اختیاری)
+
+پیش‌فرض، درگاه آزمایشی است (بدون کسر وجه). برای زرین‌پال:
+
+```bash
+npx wrangler secret put ZARINPAL_MERCHANT_ID
+npx wrangler secret put PAYMENT_GATEWAY       # مقدار: zarinpal
+```
+
+### استقرار خودکار از GitHub (اختیاری)
+
+در داشبورد Cloudflare → Workers & Pages → Create → **Connect to Git** → همین ریپو را وصل کن؛
+Build command را خالی و Deploy command را `npx wrangler deploy` بگذار (یا از
+Workers Builds استفاده کن).
+
+### به‌روزرسانی بعد از تغییر کد
+
+```bash
+npx wrangler deploy
+```
+
+### اجرای محلی
+
+```bash
+npm run dev            # wrangler dev → http://localhost:8787  (D1 لوکال، بدون نیاز به حساب)
+bun server.js          # اجرای همان منطق روی Bun + فایل SQLite
+```
+
+### چند نکتهٔ عملیاتی
+
+- **پلن رایگان D1:** روزی ۱۰۰٬۰۰۰ ردیف نوشتن و ۵ میلیون ردیف خواندن، و سقف **۵۰ کوئری در هر اجرای Worker**.
+  برای همین اجرای اول (schema + migration + seed) به batch تبدیل شده و بقیهٔ درخواست‌ها ۱۰ تا ۱۵ کوئری می‌زنند.
+- اگر یک روز سقف روزانه تمام شود، تا ۰۰:۰۰ UTC همهٔ کوئری‌ها خطا می‌دهند؛ برای باشگاه واقعی
+  پلن Workers Paid (۵ دلار در ماه) خیال را راحت می‌کند.
+- **بکاپ:** D1 قابلیت Time Travel دارد: داشبورد → D1 → دیتابیس → Time Travel (۷ روز در پلن رایگان).
+  برای بکاپ دائمی: `npx wrangler d1 export gymset-db --remote --output=backup.sql`.
+- **تصویر رسید واریز** در D1 (به‌صورت base64 داخل ستون TEXT) ذخیره می‌شود؛ سقف هر رسید ۶۰۰ کیلوبایت است.
+- سرویس‌ورکر (`public/sw.js`) نسخه‌دار است؛ اگر بعد از دیپلوی ظاهر قدیمی را دیدی، یک‌بار رفرش کن.
 
 ## تبادل جلسه بین ورزشکاران (نسخهٔ ۱.۱۰)
 
