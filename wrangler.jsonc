@@ -5,10 +5,7 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    // درخواست‌های /api/* همیشه اول به Worker می‌رسند. بدون این تنظیم، کوئری ناوبری
-    // (مثلاً بازگشت از درگاه پرداخت یا باز کردن رسید در مرورگر) به‌جای API همان index.html را می‌گیرد.
-    "run_worker_first": ["/api/*"]
+    "not_found_handling": "single-page-application"
   },
   "d1_databases": [
     {

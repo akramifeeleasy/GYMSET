@@ -13,22 +13,19 @@ sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');
 
 function makeStatement(sql) {
-  // آماده‌سازی تنبل (lazy): مثل D1، ساخت statement تا لحظهٔ اجرا اعتبارسنجی نمی‌شود.
-  // این‌طور batch ساخت جدول‌ها روی دیتابیس خالی هم کار می‌کند.
-  let prepared = null;
-  const stmt = () => (prepared ||= sqlite.prepare(sql));
+  const stmt = sqlite.prepare(sql);
   const withArgs = (args) => {
     const run = () => {
-      const r = stmt().run(...args);
+      const r = stmt.run(...args);
       return { meta: { changes: r.changes, last_row_id: Number(r.lastInsertRowid) } };
     };
     return {
       _exec: run,
       first: async () => {
-        const row = stmt().get(...args);
+        const row = stmt.get(...args);
         return row ?? null;
       },
-      all: async () => ({ results: stmt().all(...args) }),
+      all: async () => ({ results: stmt.all(...args) }),
       run: async () => run(),
     };
   };

@@ -1,6 +1,6 @@
 // سرویس‌ورکر جیم‌ست — کش پوستهٔ اپ برای باز شدن بدون اینترنت.
 // درخواست‌های /api همیشه از شبکه می‌روند و کش نمی‌شوند.
-const VERSION = 'gymset-v1.15';
+const VERSION = 'gymset-v1.14';
 const SHELL = [
   '/',
   '/index.html',
