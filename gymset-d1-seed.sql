@@ -1,11 +1,12 @@
 -- جیم‌ست — اسکیمای کامل + دادهٔ نمونه (استخراج‌شده از خود اپ)
+-- idempotent: اجرای چندباره بی‌خطر است.
 -- اجرا:  npx wrangler d1 execute gymset-db --remote --file=gymset-d1-seed.sql
 
-CREATE TABLE app_meta (
+CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
   );
-CREATE TABLE gyms (
+CREATE TABLE IF NOT EXISTS gyms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     address TEXT NOT NULL DEFAULT '',
@@ -15,7 +16,7 @@ CREATE TABLE gyms (
     swap_policy TEXT NOT NULL DEFAULT 'coach',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     role TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -24,12 +25,12 @@ CREATE TABLE users (
     gym_id INTEGER NOT NULL REFERENCES gyms(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-CREATE TABLE coach_sports (
+CREATE TABLE IF NOT EXISTS coach_sports (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     sport TEXT NOT NULL,
     PRIMARY KEY (user_id, sport)
   );
-CREATE TABLE classes (
+CREATE TABLE IF NOT EXISTS classes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL REFERENCES gyms(id),
     coach_id INTEGER NOT NULL REFERENCES users(id),
@@ -45,14 +46,14 @@ CREATE TABLE classes (
     fee INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-CREATE TABLE gym_sports (
+CREATE TABLE IF NOT EXISTS gym_sports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (gym_id, name)
   );
-CREATE TABLE class_schedules (
+CREATE TABLE IF NOT EXISTS class_schedules (
     class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     weekday INTEGER NOT NULL,
     time TEXT NOT NULL,
@@ -60,7 +61,7 @@ CREATE TABLE class_schedules (
     ordinal INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (class_id, weekday, time)
   );
-CREATE TABLE enrollments (
+CREATE TABLE IF NOT EXISTS enrollments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -72,7 +73,7 @@ CREATE TABLE enrollments (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (class_id, athlete_id)
   );
-CREATE TABLE payments (
+CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL,
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -87,7 +88,7 @@ CREATE TABLE payments (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     paid_at TEXT
   );
-CREATE TABLE payment_receipts (
+CREATE TABLE IF NOT EXISTS payment_receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL,
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -100,7 +101,7 @@ CREATE TABLE payment_receipts (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     reviewed_at TEXT
   );
-CREATE TABLE requests (
+CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     gym_id INTEGER NOT NULL,
     athlete_id INTEGER NOT NULL REFERENCES users(id),
@@ -120,19 +121,19 @@ CREATE TABLE requests (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     decided_at TEXT
   );
-CREATE TABLE request_messages (
+CREATE TABLE IF NOT EXISTS request_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
     sender_id INTEGER NOT NULL REFERENCES users(id),
     body TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-CREATE TABLE athlete_plans (
+CREATE TABLE IF NOT EXISTS athlete_plans (
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',
@@ -140,7 +141,7 @@ CREATE TABLE athlete_plans (
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (athlete_id, kind)
   );
-CREATE TABLE notifications (
+CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     gym_id INTEGER NOT NULL DEFAULT 0,
@@ -150,9 +151,9 @@ CREATE TABLE notifications (
     read_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
-CREATE INDEX payments_enrollment ON payments (enrollment_id, id);
-CREATE INDEX payment_receipts_enrollment ON payment_receipts (enrollment_id, id);
-CREATE INDEX request_messages_thread ON request_messages (request_id, id);
+CREATE INDEX IF NOT EXISTS payments_enrollment ON payments (enrollment_id, id);
+CREATE INDEX IF NOT EXISTS payment_receipts_enrollment ON payment_receipts (enrollment_id, id);
+CREATE INDEX IF NOT EXISTS request_messages_thread ON request_messages (request_id, id);
 
 -- app_meta (1 ردیف)
 INSERT OR IGNORE INTO "app_meta" (key, value) VALUES ('seeded', '1');
