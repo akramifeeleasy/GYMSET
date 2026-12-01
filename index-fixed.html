@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17101f">
+<title>جیم‌ست | مدیریت باشگاه، مربی و ورزشکار در یک اپ</title>
+<meta name="description" content="جیم‌ست اپلیکیشن مدیریت باشگاه است: پنل مدیر، مربی و ورزشکار روی یک داده مشترک؛ کلاس‌های چندروزه با تقویم شمسی، شهریه و پرداخت آنلاین، تبادل جلسه، برنامهٔ تمرین و تغذیه. بدون نصب، روی هر گوشی.">
+<meta property="og:title" content="جیم‌ست | مدیریت باشگاه در یک اپ">
+<meta property="og:description" content="باشگاهت را از گوشیت مدیریت کن؛ کلاس، شهریه، ثبت‌نام و تبادل جلسه، همه در یک جا.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fa_IR">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23201728'/%3E%3Cg fill='%23ff7a1a'%3E%3Crect x='42' y='44' width='16' height='12' rx='4'/%3E%3Crect x='29' y='30' width='13' height='40' rx='6'/%3E%3Crect x='16' y='38' width='10' height='24' rx='5'/%3E%3Crect x='58' y='30' width='13' height='40' rx='6'/%3E%3Crect x='74' y='38' width='10' height='24' rx='5'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+<script>document.documentElement.classList.add('js')</script>
+<style>
+:root{
+  --bg:#17101f; --bg-2:#201728; --sunken:#1e1726; --panel:#281f33; --panel-2:#342842;
+  --border:#473759; --border-soft:#332844; --border-hover:#644d7c;
+  --text:#fdf8f4; --text-soft:#e2d6ea; --muted:#b3a5c4; --placeholder:#786b8c;
+  --accent-rgb:255,122,26; --accent:#ff7a1a; --accent-2:#d4530c; --accent-ink:#1a0c02;
+  --accent-soft:rgba(var(--accent-rgb),.14);
+  --btn-grad:linear-gradient(180deg,#ffa245,#d4530c);
+  --glow-1:rgba(255,122,26,.26); --glow-2:rgba(168,85,247,.22);
+  --danger:#ff6b6b; --warn:#f7c04a;
+  --radius:22px;
+  --card-grad:linear-gradient(180deg,rgba(58,44,72,.72),rgba(34,26,44,.72));
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:'Vazirmatn','Segoe UI',Tahoma,system-ui,sans-serif;
+  font-size:16px;line-height:1.9;-webkit-font-smoothing:antialiased;overflow-x:hidden;
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;
+  background:
+    radial-gradient(900px 520px at 100% -10%,var(--glow-1),transparent 62%),
+    radial-gradient(760px 460px at -10% 8%,var(--glow-2),transparent 62%),
+    radial-gradient(700px 600px at 50% 110%,rgba(255,122,26,.08),transparent 65%),
+    var(--bg);
+}
+body::after{
+  content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.35;
+  background-image:linear-gradient(to left,rgba(255,255,255,.045) 1px,transparent 1px),
+                   linear-gradient(to bottom,rgba(255,255,255,.045) 1px,transparent 1px);
+  background-size:70px 70px;
+  -webkit-mask-image:radial-gradient(ellipse 90% 55% at 50% 0,#000 20%,transparent 78%);
+          mask-image:radial-gradient(ellipse 90% 55% at 50% 0,#000 20%,transparent 78%);
+}
+h1,h2,h3,h4{margin:0;font-weight:800;line-height:1.4;letter-spacing:-.4px}
+p{margin:0}
+a{color:inherit;text-decoration:none}
+ul{margin:0;padding:0;list-style:none}
+.wrap{width:min(1160px,100% - 40px);margin-inline:auto}
+.grad{background:linear-gradient(90deg,#ffc48a,#ff7a1a 55%,#ff9b4a);-webkit-background-clip:text;background-clip:text;color:transparent}
+::selection{background:rgba(var(--accent-rgb),.35);color:#fff}
+
+/* ---------- buttons ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:14px 26px;border-radius:14px;font:inherit;font-weight:700;font-size:15px;
+  border:1px solid transparent;cursor:pointer;white-space:nowrap;
+  transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease,background .18s ease;
+}
+.btn-primary{
+  background:var(--btn-grad);color:var(--accent-ink);
+  box-shadow:0 12px 30px -10px rgba(var(--accent-rgb),.75),inset 0 1px 0 rgba(255,255,255,.35);
+}
+.btn-primary:hover{transform:translateY(-2px);box-shadow:0 18px 38px -12px rgba(var(--accent-rgb),.85),inset 0 1px 0 rgba(255,255,255,.4)}
+.btn-ghost{background:rgba(43,33,54,.7);border-color:var(--border);color:var(--text)}
+.btn-ghost:hover{transform:translateY(-2px);border-color:var(--border-hover);background:var(--panel-2)}
+
+/* ---------- nav ---------- */
+.nav{
+  position:sticky;top:0;z-index:50;
+  background:rgba(23,16,31,.78);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--border-soft);
+}
+.nav-in{display:flex;align-items:center;gap:26px;height:72px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:-.3px}
+.brand svg{width:38px;height:38px;border-radius:11px;box-shadow:0 6px 16px rgba(0,0,0,.4)}
+.nav-links{display:flex;align-items:center;gap:22px;font-size:14px;color:var(--muted);margin-inline-start:auto}
+.nav-links a{transition:color .15s}
+.nav-links a:hover{color:var(--text)}
+.nav .btn{padding:10px 18px;font-size:13.5px}
+@media(max-width:860px){.nav-links{display:none}.nav .btn{margin-inline-start:auto}}
+
+/* ---------- hero ---------- */
+.hero{padding:64px 0 30px;position:relative}
+.hero-in{display:grid;grid-template-columns:1.02fr .98fr;gap:30px;align-items:center}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:9px;margin-bottom:22px;
+  padding:7px 14px 7px 12px;border-radius:999px;font-size:12.5px;color:var(--text-soft);
+  background:rgba(255,122,26,.08);border:1px solid rgba(var(--accent-rgb),.28);
+}
+.eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(var(--accent-rgb),.16);animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(var(--accent-rgb),0)}}
+.hero h1{font-size:clamp(32px,4.6vw,58px);line-height:1.28;margin-bottom:20px}
+.lead{font-size:clamp(15px,1.4vw,17.5px);color:var(--muted);max-width:520px;line-height:2}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px;margin:30px 0 26px}
+.trust{display:flex;flex-wrap:wrap;gap:10px 20px;font-size:13px;color:var(--muted)}
+.trust li{display:flex;align-items:center;gap:7px}
+.tick{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:800}
+
+/* ---------- phone stage ---------- */
+.stage{position:relative;min-height:620px;display:grid;place-items:center}
+.rings{position:absolute;width:520px;height:520px;border-radius:50%;border:1px dashed rgba(255,255,255,.08);top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
+.rings::before,.rings::after{content:"";position:absolute;border-radius:50%;border:1px solid rgba(255,255,255,.05);inset:60px}
+.rings::after{inset:130px}
+.phone{
+  position:relative;width:298px;height:606px;border-radius:44px;padding:9px;
+  background:linear-gradient(160deg,#4b3960,#231a2e 40%,#120d1a);
+  border:1px solid #6b5486;
+  box-shadow:0 50px 90px -30px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.05),0 0 80px -20px rgba(var(--accent-rgb),.35);
+  transform:rotate(-2.5deg);z-index:2;
+}
+.phone::after{content:"";position:absolute;top:16px;left:50%;transform:translateX(-50%);width:84px;height:5px;border-radius:3px;background:#0d0912;z-index:6}
+.screen{
+  position:relative;width:100%;height:100%;border-radius:36px;overflow:hidden;
+  background:radial-gradient(400px 260px at 90% -10%,rgba(255,122,26,.14),transparent 60%),#17101f;
+  display:flex;flex-direction:column;font-size:12px;line-height:1.6;
+}
+.scr-status{display:flex;justify-content:space-between;align-items:center;padding:16px 22px 4px;font-size:10.5px;color:#9385a6;font-weight:600}
+.scr-top{display:flex;align-items:center;justify-content:space-between;padding:8px 16px 0}
+.gym-pill{padding:4px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--border);font-size:10px;color:var(--text-soft);letter-spacing:.5px}
+.avat{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);border:1px solid rgba(var(--accent-rgb),.4);color:var(--accent);font-weight:800;font-size:12px}
+.scr-hello{padding:18px 18px 0;font-size:16px;font-weight:800;letter-spacing:-.2px}
+.scr-sub{padding:2px 18px 14px;color:var(--muted);font-size:10.5px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 14px}
+.tile{padding:11px 12px;border-radius:14px;background:var(--card-grad);border:1px solid var(--border);position:relative}
+.tile b{display:block;font-size:20px;line-height:1.2;color:#fff}
+.tile span{font-size:9.5px;color:var(--muted)}
+.tile.hot{border-color:rgba(var(--accent-rgb),.5);background:linear-gradient(180deg,rgba(255,122,26,.16),rgba(38,27,48,.9))}
+.tile.hot b{color:var(--accent)}
+.mini-card{margin:10px 14px 0;padding:12px 13px;border-radius:15px;background:rgba(40,31,51,.9);border:1px solid var(--border)}
+.mini-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mini-head b{font-size:11.5px;font-weight:700}
+.tag{font-size:8.5px;padding:3px 7px;border-radius:999px;background:rgba(255,122,26,.16);color:#ffb27a;border:1px solid rgba(var(--accent-rgb),.3);white-space:nowrap}
+.bar{height:5px;border-radius:3px;background:#2c2238;margin:10px 0 7px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#ffa245,#d4530c)}
+.mini-card p{font-size:9.5px;color:var(--muted);line-height:1.7}
+.scr-btn{margin:10px 14px 0;padding:9px;border-radius:11px;text-align:center;font-size:10.5px;font-weight:700;color:var(--accent-ink);background:var(--btn-grad);box-shadow:0 8px 18px -8px rgba(var(--accent-rgb),.8)}
+.scr-nav{margin-top:auto;display:flex;justify-content:space-around;align-items:center;padding:12px 10px 16px;border-top:1px solid var(--border-soft);background:rgba(25,18,33,.9)}
+.scr-nav span{display:grid;place-items:center;gap:2px;font-size:8px;color:var(--placeholder)}
+.scr-nav span i{font-size:14px;font-style:normal;line-height:1}
+.scr-nav span.on{color:var(--accent)}
+
+.float{
+  position:absolute;z-index:3;padding:13px 15px;border-radius:16px;
+  background:rgba(40,31,51,.82);border:1px solid var(--border);backdrop-filter:blur(14px);
+  box-shadow:0 24px 50px -20px rgba(0,0,0,.85);width:214px;
+  animation:bob 6.5s ease-in-out infinite alternate;
+}
+@keyframes bob{to{transform:translateY(-14px)}}
+.float.f1{top:56px;inset-inline-start:-14px;animation-delay:.2s}
+.float.f2{bottom:104px;inset-inline-end:-26px;animation-delay:1.4s}
+.float .fh{display:flex;align-items:center;gap:9px;margin-bottom:6px}
+.float .ic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);font-size:14px}
+.float b{font-size:12px;display:block;line-height:1.6}
+.float p{font-size:10.5px;color:var(--muted);line-height:1.7}
+.float .amount{font-size:15px;font-weight:800;color:#ffc48a;margin-top:4px;display:block}
+.float .row{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--muted);padding:5px 0}
+.float .row b{font-size:10.5px;color:var(--text)}
+.float .row+.row{border-top:1px solid var(--border-soft)}
+@media(max-width:1050px){
+  .float.f1{inset-inline-start:-4px;transform:scale(.92)}
+  .float.f2{inset-inline-end:-6px;transform:scale(.92)}
+}
+@media(max-width:900px){
+  .hero{padding-top:40px}
+  .hero-in{grid-template-columns:1fr;gap:6px}
+  .lead{max-width:none}
+  .stage{min-height:0;padding:26px 0 10px}
+  .phone{transform:none;width:280px;height:570px}
+  .float{display:none}
+  .rings{width:420px;height:420px}
+}
+
+/* ---------- marquee ---------- */
+.marquee{margin-top:22px;border-block:1px solid var(--border-soft);background:rgba(30,23,38,.5);overflow:hidden;padding:16px 0}
+.mq-track{display:flex;width:max-content;gap:44px;animation:slide 34s linear infinite;color:var(--placeholder);font-size:14px;font-weight:600;white-space:nowrap}
+.mq-track span{display:flex;align-items:center;gap:44px}
+.mq-track span::after{content:"";width:5px;height:5px;border-radius:50%;background:rgba(var(--accent-rgb),.5)}
+@keyframes slide{to{transform:translateX(50%)}}
+.marquee:hover .mq-track{animation-play-state:paused}
+
+/* ---------- sections ---------- */
+section{padding:88px 0}
+.sec-head{max-width:660px;margin-bottom:44px}
+.kicker{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--accent);letter-spacing:.3px;margin-bottom:12px}
+.kicker::before{content:"";width:18px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent),transparent)}
+.sec-head h2{font-size:clamp(26px,3.4vw,40px);margin-bottom:14px}
+.sec-head p{color:var(--muted);font-size:15.5px;line-height:2}
+.center{text-align:center;margin-inline:auto}
+
+/* ---------- stats ---------- */
+.stats{padding:0}
+.stat-band{
+  display:grid;grid-template-columns:repeat(4,1fr);
+  border:1px solid var(--border);border-radius:26px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(58,44,72,.5),rgba(30,23,38,.6));
+  box-shadow:0 30px 60px -40px #000;
+}
+.stat{padding:28px 22px;text-align:center;position:relative}
+.stat+.stat::before{content:"";position:absolute;top:22%;bottom:22%;inset-inline-start:0;width:1px;background:var(--border-soft)}
+.stat b{display:block;font-size:clamp(26px,3vw,36px);line-height:1.3;color:#fff}
+.stat b em{font-style:normal;background:linear-gradient(90deg,#ffc48a,#ff7a1a);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat span{font-size:12.5px;color:var(--muted)}
+@media(max-width:720px){.stat-band{grid-template-columns:1fr 1fr}.stat:nth-child(3)::before{display:none}.stat:nth-child(n+3){border-top:1px solid var(--border-soft)}}
+
+/* ---------- cards ---------- */
+.card{
+  position:relative;border-radius:var(--radius);padding:26px;
+  background:var(--card-grad);border:1px solid var(--border);
+  transition:transform .25s ease,border-color .25s ease,box-shadow .25s ease;
+}
+.card:hover{transform:translateY(-4px);border-color:rgba(var(--accent-rgb),.45);box-shadow:0 30px 50px -30px rgba(0,0,0,.9),0 0 40px -20px rgba(var(--accent-rgb),.5)}
+.roles{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.role-ic{width:50px;height:50px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:var(--accent-soft);border:1px solid rgba(var(--accent-rgb),.3);margin-bottom:18px}
+.role h3{font-size:18px;margin-bottom:4px}
+.role .who{font-size:12px;color:var(--accent);margin-bottom:16px;display:block}
+.role ul{display:grid;gap:9px;font-size:13.5px;color:var(--muted)}
+.role li{display:flex;gap:9px;line-height:1.8}
+.role li::before{content:"✓";color:var(--accent);font-weight:800;font-size:12px;flex:0 0 auto;margin-top:3px}
+@media(max-width:880px){.roles{grid-template-columns:1fr}}
+
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.feat .fic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.28);margin-bottom:16px}
+.feat h3{font-size:16px;margin-bottom:8px}
+.feat p{font-size:13.5px;color:var(--muted);line-height:1.95}
+@media(max-width:900px){.features{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.features{grid-template-columns:1fr}}
+
+/* ---------- spotlight ---------- */
+.spot{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:center}
+.spot-copy h2{font-size:clamp(26px,3.2vw,38px);margin-bottom:16px}
+.spot-copy p{color:var(--muted);font-size:15px;line-height:2;margin-bottom:18px}
+.spot-list{display:grid;gap:12px;font-size:14px}
+.spot-list li{display:flex;gap:10px;align-items:flex-start;color:var(--text-soft)}
+.spot-list .num{width:22px;height:22px;flex:0 0 auto;border-radius:7px;display:grid;place-items:center;font-size:11px;font-weight:800;background:var(--accent-soft);color:var(--accent);margin-top:4px}
+.flow{
+  border:1px solid var(--border);border-radius:26px;padding:26px;
+  background:linear-gradient(180deg,rgba(58,44,72,.55),rgba(26,19,35,.8));
+  box-shadow:0 30px 70px -40px #000;position:relative;overflow:hidden;
+}
+.flow::before{content:"";position:absolute;width:280px;height:280px;border-radius:50%;background:radial-gradient(circle,rgba(var(--accent-rgb),.22),transparent 65%);top:-120px;inset-inline-end:-100px;pointer-events:none}
+.step{display:flex;gap:14px;position:relative;padding-bottom:22px}
+.step:last-child{padding-bottom:0}
+.step::before{content:"";position:absolute;inset-inline-start:15px;top:34px;bottom:2px;width:2px;background:linear-gradient(180deg,rgba(var(--accent-rgb),.5),rgba(71,55,89,.4))}
+.step:last-child::before{display:none}
+.step .dot2{
+  width:32px;height:32px;flex:0 0 auto;border-radius:10px;display:grid;place-items:center;
+  font-size:12px;font-weight:800;background:var(--panel-2);border:1px solid var(--border);color:var(--text-soft);position:relative;z-index:1;
+}
+.step.done .dot2{background:var(--btn-grad);border-color:transparent;color:var(--accent-ink)}
+.step b{display:block;font-size:14px;margin-bottom:2px}
+.step p{font-size:12.5px;color:var(--muted);line-height:1.8}
+.step .pill2{font-size:10px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.06);color:var(--muted);border:1px solid var(--border-soft);margin-inline-start:6px}
+@media(max-width:880px){.spot{grid-template-columns:1fr;gap:28px}}
+
+/* ---------- steps ---------- */
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;counter-reset:h}
+.how .card{padding:30px 26px;overflow:hidden}
+.how .ghost{position:absolute;top:-6px;inset-inline-start:14px;font-size:72px;font-weight:900;line-height:1;color:rgba(255,255,255,.05);letter-spacing:-4px}
+.how h3{font-size:17px;margin:14px 0 8px}
+.how p{font-size:13.5px;color:var(--muted);line-height:1.95}
+@media(max-width:880px){.how{grid-template-columns:1fr}}
+
+/* ---------- demo ---------- */
+.demo-card{
+  position:relative;overflow:hidden;border-radius:30px;border:1px solid rgba(var(--accent-rgb),.35);
+  background:linear-gradient(140deg,rgba(255,122,26,.14),rgba(52,40,66,.75) 46%,rgba(28,21,38,.9));
+  box-shadow:0 40px 90px -50px #000,inset 0 1px 0 rgba(255,255,255,.06);
+  padding:clamp(26px,4vw,46px);display:grid;grid-template-columns:1.05fr .95fr;gap:34px;align-items:center;
+}
+.demo-card::before{content:"";position:absolute;width:380px;height:380px;border-radius:50%;background:radial-gradient(circle,rgba(var(--accent-rgb),.3),transparent 65%);top:-160px;inset-inline-start:-110px;filter:blur(10px)}
+.demo-copy h2{font-size:clamp(24px,3vw,34px);margin-bottom:14px;position:relative}
+.demo-copy p{color:var(--text-soft);font-size:14.5px;line-height:2;margin-bottom:22px;position:relative}
+.demo-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;position:relative}
+.hint{font-size:12px;color:var(--muted)}
+.accounts{position:relative;border:1px solid var(--border);border-radius:18px;overflow:hidden;background:rgba(23,16,31,.72);backdrop-filter:blur(6px)}
+.acc-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;font-size:11.5px;color:var(--muted);border-bottom:1px solid var(--border-soft);background:rgba(255,255,255,.02)}
+.acc-head b{color:var(--text);font-size:12.5px}
+.acc{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;font-size:12.5px;border-bottom:1px solid var(--border-soft)}
+.acc:last-child{border-bottom:0}
+.acc .phone-n{font-variant-numeric:tabular-nums;color:var(--text-soft);letter-spacing:.4px}
+.acc .pass{font-size:10.5px;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:1px 7px;font-variant-numeric:tabular-nums}
+.acc .nm{color:var(--muted);font-size:12px}
+@media(max-width:880px){.demo-card{grid-template-columns:1fr;gap:24px}}
+
+/* ---------- faq ---------- */
+.faq{display:grid;gap:12px;max-width:860px;margin-inline:auto}
+details{background:var(--card-grad);border:1px solid var(--border);border-radius:16px;padding:0 20px;transition:border-color .2s}
+details[open]{border-color:rgba(var(--accent-rgb),.4)}
+summary{list-style:none;cursor:pointer;padding:18px 0;font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";margin-inline-start:auto;color:var(--accent);font-size:20px;font-weight:400;line-height:1;transition:transform .2s}
+details[open] summary::after{transform:rotate(45deg)}
+details p{color:var(--muted);font-size:13.5px;line-height:2;padding:0 0 18px;max-width:94%}
+
+/* ---------- final cta ---------- */
+.final{
+  position:relative;overflow:hidden;text-align:center;border-radius:34px;border:1px solid rgba(var(--accent-rgb),.3);
+  background:radial-gradient(700px 320px at 50% 0%,rgba(var(--accent-rgb),.22),transparent 65%),linear-gradient(180deg,#2b2037,#1b1424);
+  padding:clamp(38px,6vw,72px) 24px;box-shadow:0 50px 100px -60px #000;
+}
+.final h2{font-size:clamp(27px,4vw,44px);margin-bottom:14px}
+.final p{color:var(--muted);max-width:520px;margin:0 auto 28px;font-size:15px}
+.final .cta-row{justify-content:center;margin:0}
+.final .domain{display:inline-flex;align-items:center;gap:8px;margin-top:26px;font-size:12.5px;color:var(--placeholder);direction:ltr;letter-spacing:.6px}
+.final .domain b{color:var(--text-soft);font-weight:700}
+
+/* ---------- footer ---------- */
+footer{padding:52px 0 34px;border-top:1px solid var(--border-soft);margin-top:70px;background:rgba(20,14,27,.6)}
+.foot{display:flex;flex-wrap:wrap;gap:34px;justify-content:space-between;align-items:flex-start}
+.foot .brand{font-size:17px}
+.foot p{font-size:13px;color:var(--muted);max-width:330px;margin-top:10px;line-height:1.9}
+.foot-col{display:grid;gap:8px;font-size:13.5px;color:var(--muted)}
+.foot-col b{color:var(--text);font-size:13px;margin-bottom:2px}
+.foot-col a:hover{color:var(--accent)}
+.foot-bot{margin-top:34px;padding-top:18px;border-top:1px solid var(--border-soft);display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;font-size:12px;color:var(--placeholder)}
+.foot-bot .ltr{direction:ltr}
+
+/* ---------- reveal ---------- */
+.js .reveal{opacity:0;transform:translateY(20px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1)}
+.js .reveal.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){
+  .js .reveal{opacity:1;transform:none;transition:none}
+  .float,.mq-track,.eyebrow .dot{animation:none}
+  html{scroll-behavior:auto}
+}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="جیم‌ست">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="24" fill="#201728"/><g fill="#ff7a1a"><rect x="42" y="44" width="16" height="12" rx="4"/><rect x="29" y="30" width="13" height="40" rx="6"/><rect x="16" y="38" width="10" height="24" rx="5"/><rect x="58" y="30" width="13" height="40" rx="6"/><rect x="74" y="38" width="10" height="24" rx="5"/></g></svg>
+      <span>جیم‌ست</span>
+    </a>
+    <nav class="nav-links" aria-label="منوی اصلی">
+      <a href="#features">امکانات</a>
+      <a href="#roles">برای هر نقش</a>
+      <a href="#swap">تبادل جلسه</a>
+      <a href="#how">چطور شروع کنم؟</a>
+      <a href="#faq">پرسش‌ها</a>
+    </nav>
+    <a class="btn btn-primary" href="#demo">دموی زنده</a>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-in">
+      <div class="hero-copy">
+        <span class="eyebrow"><span class="dot"></span> نسخهٔ ۱.۱۴ — تأیید مربی، شهریه و رسید واریز</span>
+        <h1><span class="grad">باشگاهت</span> را از <span class="grad">گوشیت</span> مدیریت کن.</h1>
+        <p class="lead">جیم‌ست یعنی یک دادهٔ مشترک و سه پنل جداگانه: مدیر باشگاه، مربی و ورزشکار. کلاس‌های چندروزه با تقویم شمسی، ثبت‌نام با کنترل ظرفیت، شهریه و پرداخت آنلاین، تبادل جلسه بین ورزشکارها و برنامهٔ تمرین و تغذیه — بدون نصب، روی همان گوشی که در جیب است.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#demo">دموی زنده را امتحان کن ←</a>
+          <a class="btn btn-ghost" href="#features">امکانات را ببین</a>
+        </div>
+        <ul class="trust">
+          <li><span class="tick">✓</span> بدون نیاز به نصب</li>
+          <li><span class="tick">✓</span> فارسی و راست‌به‌چپ</li>
+          <li><span class="tick">✓</span> تقویم و اعداد شمسی</li>
+          <li><span class="tick">✓</span> داده روی سرور مشترک</li>
+        </ul>
+      </div>
+
+      <div class="stage">
+        <div class="rings" aria-hidden="true"></div>
+
+        <div class="float f1" aria-hidden="true">
+          <div class="fh"><span class="ic">✓</span><b>ثبت‌نام شما تأیید شد</b></div>
+          <p>سارا محمدی ثبت‌نام بدنسازی را تأیید کرد. حالا پرداخت شهریه فعال است.</p>
+        </div>
+
+        <div class="phone" aria-hidden="true">
+          <div class="screen">
+            <div class="scr-status"><span>۹:۴۱</span><span>▮▮ ▮ ⌁</span></div>
+            <div class="scr-top">
+              <span class="gym-pill">GYMFIT</span>
+              <span class="avat">م</span>
+            </div>
+            <div class="scr-hello">سلام مهدی 👋</div>
+            <div class="scr-sub">امروز یک جلسه داری، ۱۸:۳۰</div>
+            <div class="tiles">
+              <div class="tile hot"><b>۶</b><span>جلسهٔ باقی‌مانده</span></div>
+              <div class="tile"><b>۲</b><span>کلاس فعال</span></div>
+            </div>
+            <div class="mini-card">
+              <div class="mini-head"><b>بدنسازی پیشرفته</b><span class="tag">امروز ۱۸:۳۰</span></div>
+              <div class="bar"><i style="width:67%"></i></div>
+              <p>۸ از ۱۲ جلسه · مربی: سارا محمدی</p>
+            </div>
+            <div class="scr-btn">جزئیات کلاس</div>
+            <div class="mini-card">
+              <div class="mini-head"><b>برنامهٔ تمرین این هفته</b><span class="tag">جدید</span></div>
+              <p>سینه و پشت بازو · ۴ حرکت · ۳ ست</p>
+            </div>
+            <div class="scr-nav">
+              <span class="on"><i>⌂</i>خانه</span>
+              <span><i>▤</i>کلاس‌ها</span>
+              <span><i>⇄</i>تبادل</span>
+              <span><i>◔</i>پروفایل</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="float f2" aria-hidden="true">
+          <div class="fh"><span class="ic">↔</span><b>تبادل جلسه با نگار</b></div>
+          <div class="row"><span>جلسهٔ من</span><b>شنبه ۱۰:۰۰</b></div>
+          <div class="row"><span>جلسهٔ او</span><b>دوشنبه ۱۸:۰۰</b></div>
+          <div class="row"><span>وضعیت</span><b style="color:#ffb27a">در انتظار مربی</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="marquee" aria-hidden="true">
+      <div class="mq-track">
+        <span>بدنسازی</span><span>یوگا</span><span>فوتبال</span><span>بسکتبال</span><span>کراس‌فیت</span><span>پیلاتس</span><span>رزمی</span><span>شنا</span><span>والیبال</span><span>دوچرخه‌سواری</span><span>تنیس</span><span>ایروبیک</span>
+        <span>بدنسازی</span><span>یوگا</span><span>فوتبال</span><span>بسکتبال</span><span>کراس‌فیت</span><span>پیلاتس</span><span>رزمی</span><span>شنا</span><span>والیبال</span><span>دوچرخه‌سواری</span><span>تنیس</span><span>ایروبیک</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- STATS -->
+  <section class="stats">
+    <div class="wrap">
+      <div class="stat-band reveal">
+        <div class="stat"><b>۳</b><span>پنل جدا برای هر نقش</span></div>
+        <div class="stat"><b>۰</b><span>نصب و آموزش لازم نیست</span></div>
+        <div class="stat"><b><em>۱۴</em></b><span>نسخهٔ پخته و تست‌شده</span></div>
+        <div class="stat"><b>۱۹۵+</b><span>بررسی خودکار روی جریان‌ها</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ROLES -->
+  <section id="roles">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <span class="kicker">یک باشگاه، سه دیدگاه</span>
+        <h2>هر کس فقط همان چیزی را می‌بیند که باید</h2>
+        <p>دسترسی‌ها فقط در ظاهر اپ محدود نمی‌شود؛ سرور برای هر نقش تعیین می‌کند چه داده‌ای برگردد. مدیر باشگاه، مربی و ورزشکار با یک شمارهٔ موبایل وارد می‌شوند و هر کدام پنل خودشان را دارند.</p>
+      </div>
+      <div class="roles">
+        <article class="card role reveal">
+          <div class="role-ic">🏢</div>
+          <h3>مدیر باشگاه</h3>
+          <span class="who">همه‌چیز در یک نگاه</span>
+          <ul>
+            <li>کاشی‌های ورزشکاران، مربیان، کلاس‌ها و کلاس‌های امروز</li>
+            <li>ورزشکاران به تفکیک کلاس، با وضعیت شهریه کنار هر نام</li>
+            <li>تأیید ثبت‌نام، رسیدهای واریز و سیاست تبادل باشگاه</li>
+            <li>ثبت‌نام‌های در انتظار و درخواست‌های جابه‌جایی و لغو</li>
+            <li>تعریف رشته‌های باشگاه؛ مبنای کلاس‌های مربی‌ها</li>
+          </ul>
+        </article>
+        <article class="card role reveal">
+          <div class="role-ic">🎯</div>
+          <h3>مربی</h3>
+          <span class="who">کلاس و شاگرد، مرتب و شفاف</span>
+          <ul>
+            <li>ساخت کلاس چندروزه با روز، ساعت، ظرفیت و تعداد جلسات</li>
+            <li>تاریخ شروع و پایان دوره با تقویم شمسی و شهریهٔ تومانی</li>
+            <li>تأیید یا رد ثبت‌نام و درخواست‌های جابه‌جایی و لغو</li>
+            <li>برنامهٔ تمرین و تغذیهٔ اختصاصی برای هر ورزشکار</li>
+            <li>گفت‌وگوی مستقیم داخل هر درخواست</li>
+          </ul>
+        </article>
+        <article class="card role reveal">
+          <div class="role-ic">🏋️</div>
+          <h3>ورزشکار</h3>
+          <span class="who">رزرو در چند لمس</span>
+          <ul>
+            <li>جست‌وجوی باشگاه با نام اختصاری و ثبت‌نام آسان</li>
+            <li>رزرو کلاس، مشاهدهٔ ظرفیت و کلاس‌های من</li>
+            <li>پرداخت آنلاین شهریه یا بارگذاری تصویر واریز</li>
+            <li>تبادل جلسه با هم‌کلاسی‌ها و پیگیری وضعیت</li>
+            <li>دیدن برنامهٔ تمرین و تغذیه در پنل شخصی</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <span class="kicker">امکانات</span>
+        <h2>چیزهایی که باشگاه را از دفتر و واتس‌اپ جدا می‌کند</h2>
+        <p>هر قابلیت برای یک درد واقعی باشگاه ساخته شده؛ نه برای پر کردن لیست امکانات.</p>
+      </div>
+      <div class="features">
+        <article class="card feat reveal">
+          <div class="fic">🗓️</div>
+          <h3>کلاس چندروزه با تقویم شمسی</h3>
+          <p>هر کلاس می‌تواند چند روز هفته برگزار شود. تاریخ شروع و پایان دوره با تقویم شمسی انتخاب می‌شود و جلسه‌های آینده خودکار از همین برنامه حساب می‌شوند.</p>
+        </article>
+        <article class="card feat reveal">
+          <div class="fic">💳</div>
+          <h3>شهریه، درگاه پرداخت و رسید</h3>
+          <p>شهریهٔ تومانی برای هر کلاس، پرداخت آنلاین با درگاه بانکی، یا بارگذاری تصویر واریز که بعد از تأیید مدیر یا مربی، ثبت‌نام را نهایی می‌کند.</p>
+        </article>
+        <article class="card feat reveal">
+          <div class="fic">🔁</div>
+          <h3>تبادل و جابه‌جایی جلسه</h3>
+          <p>جلسه‌ای که ورزشکار نمی‌تواند بیاید هدر نمی‌رود: جابه‌جایی یک‌طرفه یا تبادل جلسه با هم‌کلاسی، با تأیید مربی و گفت‌وگوی شفاف.</p>
+        </article>
+        <article class="card feat reveal">
+          <div class="fic">📋</div>
+          <h3>برنامهٔ تمرین و تغذیه</h3>
+          <p>مربی برای هر ورزشکار خودش برنامه می‌نویسد و ورزشکار آن را همان‌جا در پنل شخصی می‌بیند؛ بدون کاغذ و بدون گروه جداگانه.</p>
+        </article>
+        <article class="card feat reveal">
+          <div class="fic">🔔</div>
+          <h3>اعلان درون‌اپ</h3>
+          <p>ثبت‌نام جدید، تأیید یا رد، پرداخت، رسید و تبادل — همه با شمارندهٔ خوانده‌نشده به دست کسی می‌رسد که باید تصمیم بگیرد.</p>
+        </article>
+        <article class="card feat reveal">
+          <div class="fic">🛡️</div>
+          <h3>امنیت و کنترل نقش در سرور</h3>
+          <p>رمزها با PBKDF2 و نمک تصادفی ذخیره می‌شوند و نشست با کوکی امن است. هر درخواست مربی فقط به کلاس‌های خودش و هر مدیر فقط به باشگاه خودش دسترسی دارد.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- SWAP SPOTLIGHT -->
+  <section id="swap">
+    <div class="wrap">
+      <div class="spot">
+        <div class="spot-copy reveal">
+          <span class="kicker">امضای جیم‌ست</span>
+          <h2>جلسه‌ای که نمی‌آیی، دیگر هدر نمی‌رود.</h2>
+          <p>در بیشتر باشگاه‌ها، جلسهٔ غایب سوخته حساب می‌شود و کلاس خالی می‌ماند. جیم‌ست تبادل جلسه را به یک جریان رسمی تبدیل می‌کند؛ درخواست برای کلاس مقصد ساخته می‌شود، اولین قبول برنده است و همه‌چیز با تصمیم مربی نهایی می‌شود.</p>
+          <ul class="spot-list">
+            <li><span class="num">۱</span> جفت جلسه‌ها را انتخاب کن؛ چند جلسه یا همهٔ جلسات باقی‌مانده</li>
+            <li><span class="num">۲</span> لینک درخواست را در گروه کلاس بفرست؛ واتس‌اپ یا تلگرام</li>
+            <li><span class="num">۳</span> اولین هم‌کلاسی که قبول کند، جلسه‌ها را عوض می‌کند</li>
+            <li><span class="num">۴</span> مربی یا سیاست باشگاه، تبادل را تأیید یا خودکار نهایی می‌کند</li>
+          </ul>
+        </div>
+
+        <div class="flow reveal">
+          <div class="step done">
+            <span class="dot2">۱</span>
+            <div><b>درخواست تبادل ساخته شد <span class="pill2">بدنسازی · ۱۰:۰۰</span></b><p>مهدی برای کلاس دوشنبهٔ سارا محمدی درخواست داد و جلسه‌اش قفل شد تا کسی دو بار روی آن معامله نکند.</p></div>
+          </div>
+          <div class="step done">
+            <span class="dot2">۲</span>
+            <div><b>نگار قبول کرد <span class="pill2">اولین قبول برنده</span></b><p>جلسهٔ شنبهٔ مهدی با جلسهٔ دوشنبهٔ نگار عوض شد؛ ثبت‌نام هر دو دست‌نخورده ماند.</p></div>
+          </div>
+          <div class="step">
+            <span class="dot2">۳</span>
+            <div><b>در انتظار تأیید مربی</b><p>مربی هر دو کلاس درخواست را با توضیح کامل می‌بیند و می‌تواند تأیید یا رد کند.</p></div>
+          </div>
+          <div class="step">
+            <span class="dot2">۴</span>
+            <div><b>تبادل ثبت شد</b><p>هر جلسه فقط در یک درخواست فعال می‌آید، درخواست‌های معلق منقضی می‌شوند و هر تصمیمی اعلان دارد.</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW -->
+  <section id="how">
+    <div class="wrap">
+      <div class="sec-head center reveal">
+        <span class="kicker">شروع در سه قدم</span>
+        <h2>از صفر تا باشگاه دیجیتال، کمتر از یک عصر</h2>
+        <p>هیچ سخت‌افزاری، هیچ اپی روی استور و هیچ قراردادی لازم نیست. فقط باز کن و شروع کن.</p>
+      </div>
+      <div class="how">
+        <article class="card reveal"><span class="ghost">۰۱</span><h3>باشگاه را بساز</h3><p>با نام باشگاه، اطلاعات تماس و یک نام اختصاری یکتا ثبت‌نام کن. مربی‌ها و ورزشکارها بعداً فقط همین نام اختصاری را جست‌وجو می‌کنند.</p></article>
+        <article class="card reveal"><span class="ghost">۰۲</span><h3>رشته و کلاس را تعریف کن</h3><p>رشته‌های باشگاه را مشخص کن، مربی‌ها را اضافه کن و کلاس‌ها را با روز، ساعت، ظرفیت و شهریه بساز. تقویم شمسی، خودش جلسه‌ها را می‌سازد.</p></article>
+        <article class="card reveal"><span class="ghost">۰۳</span><h3>ورزشکارها خودشان می‌آیند</h3><p>ورزشکار با جست‌وجوی نام باشگاه ثبت‌نام می‌کند، کلاس رزرو می‌کند و بعد از تأیید مربی، شهریه را می‌پردازد. تو فقط نتیجه را می‌بینی.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- DEMO -->
+  <section id="demo">
+    <div class="wrap">
+      <div class="demo-card reveal">
+        <div class="demo-copy">
+          <h2>همین حالا، بدون ثبت‌نام، امتحانش کن</h2>
+          <p>یک باشگاه نمونه با مدیر، دو مربی، دو ورزشکار و چند کلاس آماده است. با هر کدام از حساب‌ها وارد شو و همان لحظه تفاوت را ببین؛ از مدیر تا ورزشکار.</p>
+          <div class="demo-actions">
+            <a class="btn btn-primary" href="https://app.mygymset.ir" target="_blank" rel="noopener">ورود به دموی زنده ←</a>
+            <span class="hint">رمز همهٔ حساب‌ها: ۱۲۳۴</span>
+          </div>
+        </div>
+        <div class="accounts">
+          <div class="acc-head"><b>حساب‌های نمونهٔ GYMFIT</b><span>موبایل / رمز</span></div>
+          <div class="acc"><span class="nm">مدیر باشگاه — علی رضایی</span><span><span class="phone-n">09120000001</span> <span class="pass">۱۲۳۴</span></span></div>
+          <div class="acc"><span class="nm">مربی — سارا محمدی</span><span><span class="phone-n">09120000002</span> <span class="pass">۱۲۳۴</span></span></div>
+          <div class="acc"><span class="nm">مربی — رضا کریمی</span><span><span class="phone-n">09120000003</span> <span class="pass">۱۲۳۴</span></span></div>
+          <div class="acc"><span class="nm">ورزشکار — مهدی احمدی</span><span><span class="phone-n">09120000004</span> <span class="pass">۱۲۳۴</span></span></div>
+          <div class="acc"><span class="nm">ورزشکار — نگار حسینی</span><span><span class="phone-n">09120000005</span> <span class="pass">۱۲۳۴</span></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="wrap">
+      <div class="sec-head center reveal">
+        <span class="kicker">پرسش‌های رایج</span>
+        <h2>سؤال‌هایی که شاید در ذهن داشته باشی</h2>
+      </div>
+      <div class="faq">
+        <details class="reveal" open>
+          <summary>باید چیزی نصب کنم؟ اپ اندروید یا iOS دارد؟</summary>
+          <p>نه. جیم‌ست یک اپ وب است و در مرورگر هر گوشی یا کامپیوتری باز می‌شود. چون به‌صورت PWA ساخته شده، می‌توانی از منوی مرورگر «افزودن به صفحهٔ اصلی» را بزنی تا مثل یک اپ واقعی روی گوشی نصب شود. به‌روزرسانی‌ها هم خودکار می‌آید.</p>
+        </details>
+        <details class="reveal">
+          <summary>داده‌ها روی گوشی ذخیره می‌شوند یا روی سرور؟</summary>
+          <p>روی سرور و در دیتابیس مشترک. برای همین سه گوشی مختلف — مدیر، مربی و ورزشکار — همان لحظه یک داده را می‌بینند. اپ چیزی جز کوکی ورود در مرورگر نگه نمی‌دارد.</p>
+        </details>
+        <details class="reveal">
+          <summary>پرداخت شهریه چطور انجام می‌شود؟</summary>
+          <p>هر کلاس شهریهٔ تومانی مشخصی دارد. ورزشکار می‌تواند آنلاین پرداخت کند یا تصویر واریز را بارگذاری کند؛ تا وقتی مربی ثبت‌نام را تأیید نکند دکمهٔ پرداخت روشن نمی‌شود. تأیید رسید هم ثبت‌نام را نهایی می‌کند و همه‌ی طرفین اعلان می‌گیرند.</p>
+        </details>
+        <details class="reveal">
+          <summary>چند باشگاه یا چند مربی را می‌تواند مدیریت کند؟</summary>
+          <p>هر باشگاه با یک نام اختصاری یکتا جدا می‌شود و دادهٔ هر باشگاه به خودش محدود است. هر مربی فقط رشته‌ها و کلاس‌های خودش را می‌بیند و هر ورزشکار فقط کلاس‌ها و برنامه‌های خودش را.</p>
+        </details>
+        <details class="reveal">
+          <summary>تاریخ‌ها و اعداد فارسی هستند؟</summary>
+          <p>بله. کل رابط کاربری فارسی و راست‌به‌چپ است، تاریخ‌ها شمسی نمایش داده می‌شوند و اعداد فارسی خوانده می‌شوند. ورود با موبایل و رمز چهاررقمی است و ارقام فارسی هم پذیرفته می‌شود.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- FINAL CTA -->
+  <section>
+    <div class="wrap">
+      <div class="final reveal">
+        <h2>باشگاهت را از فردا<br><span class="grad">دیجیتال</span> اداره کن.</h2>
+        <p>جای دفتر ثبت‌نام، گروه واتس‌اپ و یادداشت‌های پراکنده؛ یک اپ که مدیر، مربی و ورزشکار را روی یک داده کنار هم می‌آورد.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://app.mygymset.ir" target="_blank" rel="noopener">دموی زنده را باز کن ←</a>
+          <a class="btn btn-ghost" href="#features">مرور امکانات</a>
+        </div>
+        <span class="domain">🌐 <b>mygymset.ir</b></span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <div>
+        <a class="brand" href="#top">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="24" fill="#201728"/><g fill="#ff7a1a"><rect x="42" y="44" width="16" height="12" rx="4"/><rect x="29" y="30" width="13" height="40" rx="6"/><rect x="16" y="38" width="10" height="24" rx="5"/><rect x="58" y="30" width="13" height="40" rx="6"/><rect x="74" y="38" width="10" height="24" rx="5"/></g></svg>
+          <span>جیم‌ست</span>
+        </a>
+        <p>مدیریت یکپارچهٔ باشگاه، مربی و ورزشکار؛ ساخته‌شده برای باشگاه‌های ایران با تقویم شمسی و زبان فارسی.</p>
+      </div>
+      <div class="foot-col">
+        <b>جیم‌ست</b>
+        <a href="#features">امکانات</a>
+        <a href="#roles">پنل‌ها</a>
+        <a href="#swap">تبادل جلسه</a>
+        <a href="#demo">دموی زنده</a>
+      </div>
+      <div class="foot-col">
+        <b>راهنما</b>
+        <a href="#how">شروع سریع</a>
+        <a href="#faq">پرسش‌های رایج</a>
+        <a href="#demo">حساب‌های نمونه</a>
+      </div>
+      <div class="foot-col">
+        <b>ارتباط</b>
+        <a class="ltr" href="https://mygymset.ir">mygymset.ir</a>
+        <span>نسخهٔ ۱.۱۴</span>
+      </div>
+    </div>
+    <div class="foot-bot">
+      <span>© ۱۴۰۵ جیم‌ست — همهٔ حقوق محفوظ است.</span>
+      <span class="ltr">mygymset.ir</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var els = document.querySelectorAll('.reveal');
+  if(!('IntersectionObserver' in window)){ els.forEach(function(e){e.classList.add('in')}); return; }
+  var io = new IntersectionObserver(function(entries){
+    entries.forEach(function(en){
+      if(!en.isIntersecting) return;
+      var group = en.target.parentElement ? Array.prototype.indexOf.call(en.target.parentElement.children, en.target) : 0;
+      en.target.style.transitionDelay = Math.max(0, group) * 70 + 'ms';
+      en.target.classList.add('in');
+      io.unobserve(en.target);
+    });
+  }, {threshold:.12, rootMargin:'0px 0px -40px 0px'});
+  els.forEach(function(e){ io.observe(e); });
+})();
+</script>
+</body>
+</html>
