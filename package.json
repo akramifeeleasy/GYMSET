@@ -9,6 +9,8 @@
     "start": "wrangler dev --port 8787",
     "test": "node scripts/test-flow.mjs",
     "test:swap": "node scripts/test-swap.mjs",
+    "deploy:app": "wrangler deploy",
+    "deploy:landing": "wrangler deploy -c landing/wrangler.jsonc",
     "seed:swap": "node scripts/seed-demo-swap.mjs",
     "db:local": "wrangler d1 execute gymset-db --local --command \"SELECT id, name, role, phone FROM users\""
   },
