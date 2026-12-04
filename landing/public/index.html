@@ -99,6 +99,11 @@ ul{margin:0;padding:0;list-style:none}
 @keyframes pulse{50%{box-shadow:0 0 0 8px rgba(var(--accent-rgb),0)}}
 .hero h1{font-size:clamp(32px,4.6vw,58px);line-height:1.28;margin-bottom:20px}
 .lead{font-size:clamp(15px,1.4vw,17.5px);color:var(--muted);max-width:520px;line-height:2}
+.lead-intro{margin-bottom:12px}
+.hero-list{display:grid;grid-template-columns:1fr 1fr;gap:9px 18px;max-width:560px;margin-bottom:2px}
+@media(max-width:520px){.hero-list{grid-template-columns:1fr}}
+.hero-list li{display:flex;align-items:flex-start;gap:9px;font-size:13.5px;color:var(--muted);line-height:1.9}
+.hero-list .tick{margin-top:3px}
 .cta-row{display:flex;flex-wrap:wrap;gap:12px;margin:30px 0 26px}
 .trust{display:flex;flex-wrap:wrap;gap:10px 20px;font-size:13px;color:var(--muted)}
 .trust li{display:flex;align-items:center;gap:7px}
@@ -359,16 +364,22 @@ footer{padding:52px 0 34px;border-top:1px solid var(--border-soft);margin-top:70
     <div class="wrap hero-in">
       <div class="hero-copy">
         <h1><span class="grad">باشگاهت</span> را از <span class="grad">گوشیت</span> مدیریت کن.</h1>
-        <p class="lead">جیم‌ست یعنی یک باشگاه دیجیتال با سه پنل جداگانه: مدیر باشگاه، مربی و ورزشکار. نمایش کلاس‌ها، ثبت‌نام با کنترل ظرفیت، پرداخت شهریه بصورت آنلاین، تبادل جلسه بین ورزشکارها، ثبت برنامهٔ تمرین و تغذیه توسط مربی برای ورزشکار بصورت جداگانه — بدون نصب، روی همان گوشی که در جیب است.</p>
+        <p class="lead lead-intro">جیم‌ست یعنی یک باشگاه دیجیتال با سه پنل جداگانه:</p>
+        <ul class="hero-list">
+          <li><span class="tick">✓</span> مدیر باشگاه، مربی و ورزشکار</li>
+          <li><span class="tick">✓</span> نمایش کلاس‌ها</li>
+          <li><span class="tick">✓</span> ثبت‌نام با کنترل ظرفیت</li>
+          <li><span class="tick">✓</span> پرداخت شهریه بصورت آنلاین</li>
+          <li><span class="tick">✓</span> تبادل جلسه بین ورزشکارها</li>
+          <li><span class="tick">✓</span> ثبت برنامهٔ تمرین و تغذیه توسط مربی برای ورزشکار بصورت جداگانه</li>
+          <li><span class="tick">✓</span> بدون نصب، روی همان گوشی که در جیب است</li>
+          <li><span class="tick">✓</span> تقویم و اعداد شمسی</li>
+          <li><span class="tick">✓</span> محیط کاربری عالی</li>
+        </ul>
         <div class="cta-row">
           <a class="btn btn-primary" href="#demo">همین حالا شروع کن ←</a>
           <a class="btn btn-ghost" href="#features">امکانات را ببین</a>
         </div>
-        <ul class="trust">
-          <li><span class="tick">✓</span> بدون نیاز به نصب</li>
-          <li><span class="tick">✓</span> تقویم و اعداد شمسی</li>
-          <li><span class="tick">✓</span> محیط کاربری عالی</li>
-        </ul>
       </div>
 
       <div class="stage">
