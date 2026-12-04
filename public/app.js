@@ -16,6 +16,8 @@ const ROLE_LABEL = { manager: 'مدیر باشگاه', coach: 'مربی', athlet
 const state = {
   me: null,
   tab: 'login',
+  // گام‌های فراموشی رمز: null یعنی فرم ورود؛ وگرنه { step: 'phone'|'code'|'new', phone, sandbox, code, resetToken }
+  forgot: null,
   reg: { role: 'athlete' }, // در صفحهٔ ثبت‌نام، ورزشکار پیش‌فرض است
   sub: null, // صفحهٔ جزئیات داخل پنل (مثلاً فهرست ورزشکاران مربی)
   classId: null, // کلاس انتخاب‌شدهٔ ورزشکار وقتی چند کلاس دارد
@@ -390,7 +392,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۱۴';
+const APP_VERSION = '۱.۱۵';
 
 function shell(content) {
   const u = state.me.user;
@@ -527,27 +529,33 @@ function renderAuth() {
     </div>
 
     <div class="card">
-      <div class="seg">
+      ${
+        state.forgot
+          ? ''
+          : `<div class="seg">
         <button data-tab="login" class="${state.tab === 'login' ? 'on' : ''}">ورود</button>
         <button data-tab="register" class="${state.tab === 'register' ? 'on' : ''}">ثبت‌نام</button>
-      </div>
+      </div>`
+      }
       ${
         state.deepLink
           ? '<div class="hint block">از لینک یک درخواست تبادل جلسه وارد شده‌اید؛ بعد از ورود مستقیم به همان درخواست می‌روید.</div>'
           : ''
       }
-      ${state.tab === 'login' ? loginForm() : registerForm()}
+      ${state.forgot ? forgotForm() : state.tab === 'login' ? loginForm() : registerForm()}
     </div>
   </div>`;
 
   $$('[data-tab]').forEach((b) => {
     b.onclick = () => {
       state.tab = b.dataset.tab;
+      state.forgot = null;
       renderAuth();
     };
   });
 
-  if (state.tab === 'login') bindLogin();
+  if (state.forgot) bindForgot();
+  else if (state.tab === 'login') bindLogin();
   else bindRegister();
 }
 
@@ -633,11 +641,19 @@ function loginForm() {
       <input id="loginPass" type="password" inputmode="numeric" maxlength="4" placeholder="••••" required>
     </div>
     <button class="btn" type="submit">ورود به حساب</button>
+    <button class="linkbtn" type="button" id="forgotBtn">رمز را فراموش کرده‌ام؟</button>
   </form>`;
 }
 
 function bindLogin() {
   const form = $('#loginForm');
+  const forgotBtn = $('#forgotBtn');
+  if (forgotBtn) {
+    forgotBtn.onclick = () => {
+      state.forgot = { step: 'phone', phone: enDigits($('#loginPhone').value) };
+      renderAuth();
+    };
+  }
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = form.querySelector('button[type=submit]');
@@ -651,6 +667,153 @@ function bindLogin() {
       toast('خوش آمدید ' + me.user.name);
       consumePayResult();
       if (!consumeDeepLink()) await renderDashboard();
+    } catch (err) {
+      toast(err.message, 'err');
+      btn.disabled = false;
+    }
+  };
+}
+
+/* ---------------- فراموشی رمز ---------------- */
+
+function forgotForm() {
+  const f = state.forgot;
+  if (f.step === 'phone') {
+    return `
+  <form class="form" id="forgotForm">
+    <div class="forgot-head">
+      <b>فراموشی رمز</b>
+      <span class="sub">شمارهٔ موبایلی که با آن ثبت‌نام کرده‌اید را وارد کنید؛ کد ۴ رقمی برایتان پیامک می‌شود.</span>
+    </div>
+    <div class="field">
+      <label for="fpPhone">شماره موبایل</label>
+      <input id="fpPhone" inputmode="numeric" autocomplete="tel" placeholder="09xxxxxxxxx" value="${esc(f.phone || '')}" required>
+    </div>
+    <button class="btn" type="submit">دریافت کد تأیید</button>
+    <button class="linkbtn" type="button" id="fpBack">بازگشت به ورود</button>
+  </form>`;
+  }
+
+  if (f.step === 'code') {
+    return `
+  <form class="form" id="forgotForm">
+    <div class="forgot-head">
+      <b>کد تأیید</b>
+      <span class="sub">کد ۴ رقمی فرستاده‌شده به <span dir="ltr">${esc(f.phone)}</span> را وارد کنید.</span>
+    </div>
+    ${
+      f.sandbox && f.code
+        ? `<div class="hint block">سرویس پیامک هنوز وصل نشده است؛ در این حالت کد شما <b dir="ltr">${esc(f.code)}</b> است.</div>`
+        : ''
+    }
+    <div class="field">
+      <label for="fpCode">کد ۴ رقمی</label>
+      <input id="fpCode" class="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="••••" required>
+    </div>
+    <button class="btn" type="submit">تأیید کد</button>
+    <div class="forgot-foot">
+      <button class="linkbtn" type="button" id="fpResend">ارسال دوبارهٔ کد</button>
+      <button class="linkbtn" type="button" id="fpBack">تغییر شماره</button>
+    </div>
+  </form>`;
+  }
+
+  return `
+  <form class="form" id="forgotForm">
+    <div class="forgot-head">
+      <b>رمز جدید</b>
+      <span class="sub">یک رمز ۴ رقمی تازه برای حسابتان انتخاب کنید؛ بعد از ذخیره با همان وارد می‌شوید.</span>
+    </div>
+    <div class="field">
+      <label for="fpPass">رمز جدید</label>
+      <input id="fpPass" type="password" inputmode="numeric" maxlength="4" placeholder="••••" required>
+    </div>
+    <div class="field">
+      <label for="fpPass2">تکرار رمز جدید</label>
+      <input id="fpPass2" type="password" inputmode="numeric" maxlength="4" placeholder="••••" required>
+    </div>
+    <button class="btn" type="submit">ذخیرهٔ رمز جدید</button>
+    <button class="linkbtn" type="button" id="fpBack">بازگشت به ورود</button>
+  </form>`;
+}
+
+function bindForgot() {
+  const form = $('#forgotForm');
+  const back = $('#fpBack');
+  if (back) {
+    back.onclick = () => {
+      state.forgot = null;
+      state.tab = 'login';
+      renderAuth();
+    };
+  }
+
+  const resend = $('#fpResend');
+  if (resend) {
+    resend.onclick = async () => {
+      resend.disabled = true;
+      try {
+        const d = await API('/auth/forgot-password', { method: 'POST', body: { phone: state.forgot.phone } });
+        state.forgot = { step: 'code', phone: state.forgot.phone, sandbox: d.sandbox, code: d.code || '' };
+        toast('کد تازه فرستاده شد');
+        renderAuth();
+      } catch (err) {
+        toast(err.message, 'err');
+        resend.disabled = false;
+      }
+    };
+  }
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button[type=submit]');
+    const step = state.forgot.step;
+    btn.disabled = true;
+    try {
+      if (step === 'phone') {
+        const phone = enDigits($('#fpPhone').value);
+        if (!/^09\d{9}$/.test(phone)) {
+          toast('شماره موبایل باید با ۰۹ شروع شود و ۱۱ رقم باشد', 'err');
+          btn.disabled = false;
+          return;
+        }
+        const d = await API('/auth/forgot-password', { method: 'POST', body: { phone } });
+        state.forgot = { step: 'code', phone, sandbox: d.sandbox, code: d.code || '' };
+        toast('کد تأیید فرستاده شد');
+        renderAuth();
+        return;
+      }
+
+      if (step === 'code') {
+        const code = enDigits($('#fpCode').value);
+        if (code.length !== 4) {
+          toast('کد ۴ رقمی را کامل وارد کنید', 'err');
+          btn.disabled = false;
+          return;
+        }
+        const d = await API('/auth/verify-code', { method: 'POST', body: { phone: state.forgot.phone, code } });
+        state.forgot = { step: 'new', phone: state.forgot.phone, resetToken: d.resetToken };
+        renderAuth();
+        return;
+      }
+
+      const pass = enDigits($('#fpPass').value);
+      const pass2 = enDigits($('#fpPass2').value);
+      if (!/^\d{4}$/.test(pass)) {
+        toast('رمز باید دقیقاً ۴ رقم باشد', 'err');
+        btn.disabled = false;
+        return;
+      }
+      if (pass !== pass2) {
+        toast('دو رمزی که وارد کردید یکسان نیستند', 'err');
+        btn.disabled = false;
+        return;
+      }
+      await API('/auth/reset-password', { method: 'POST', body: { resetToken: state.forgot.resetToken, password: pass } });
+      state.forgot = null;
+      state.tab = 'login';
+      renderAuth();
+      toast('رمز شما تغییر کرد؛ با رمز جدید وارد شوید');
     } catch (err) {
       toast(err.message, 'err');
       btn.disabled = false;

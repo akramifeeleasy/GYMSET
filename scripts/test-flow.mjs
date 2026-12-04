@@ -789,6 +789,69 @@ async function main() {
       managerClassRows[0].payment_status === 'paid',
     JSON.stringify(managerClassRows));
 
+  // ۹) فراموشی رمز با کد پیامکی
+  const resetPhone = nextPhone();
+  const resetClient = new Client('reset');
+  await resetClient.call('/auth/register-athlete', {
+    method: 'POST',
+    body: { name: 'ورزشکار بازیابی', phone: resetPhone, password: '1234', gymCode: gymCode },
+  });
+  const forgotUnknown = await new Client('reset-anon').call('/auth/forgot-password', {
+    method: 'POST',
+    body: { phone: '09120000000' },
+  });
+  check('فراموشی رمز برای شمارهٔ ثبت‌نشده خطا می‌دهد', forgotUnknown.status === 404, JSON.stringify(forgotUnknown.data));
+
+  const forgot = await resetClient.call('/auth/forgot-password', { method: 'POST', body: { phone: resetPhone } });
+  check('درخواست کد بازیابی برای شمارهٔ ثبت‌شده کد ۴ رقمی می‌دهد',
+    forgot.status === 200 && /^\d{4}$/.test(forgot.data.code || ''), JSON.stringify(forgot.data));
+
+  const forgotAgain = await resetClient.call('/auth/forgot-password', { method: 'POST', body: { phone: resetPhone } });
+  check('ارسال دوبارهٔ کد در فاصلهٔ کوتاه محدود می‌شود', forgotAgain.status === 429, JSON.stringify(forgotAgain.data));
+
+  const wrongCode = await resetClient.call('/auth/verify-code', {
+    method: 'POST',
+    body: { phone: resetPhone, code: forgot.data.code === '0000' ? '1111' : '0000' },
+  });
+  check('کد اشتباه پذیرفته نمی‌شود', wrongCode.status === 400, JSON.stringify(wrongCode.data));
+
+  const verified = await resetClient.call('/auth/verify-code', {
+    method: 'POST',
+    body: { phone: resetPhone, code: forgot.data.code },
+  });
+  check('کد درست تأیید می‌شود و اجازهٔ تغییر رمز می‌دهد',
+    verified.status === 200 && /^[a-f0-9]{32}$/.test(verified.data.resetToken || ''), JSON.stringify(verified.data));
+
+  const badToken = await resetClient.call('/auth/reset-password', {
+    method: 'POST',
+    body: { resetToken: 'x'.repeat(32), password: '5678' },
+  });
+  check('اجازهٔ ساختگی برای تغییر رمز رد می‌شود', badToken.status === 400 || badToken.status === 410, badToken.status);
+
+  const shortPass = await resetClient.call('/auth/reset-password', {
+    method: 'POST',
+    body: { resetToken: verified.data.resetToken, password: '123' },
+  });
+  check('رمز جدید باید ۴ رقم باشد', shortPass.status === 400, JSON.stringify(shortPass.data));
+
+  const resetDone = await resetClient.call('/auth/reset-password', {
+    method: 'POST',
+    body: { resetToken: verified.data.resetToken, password: '5678' },
+  });
+  check('رمز جدید ذخیره می‌شود', resetDone.status === 200, JSON.stringify(resetDone.data));
+
+  const resetReuse = await resetClient.call('/auth/reset-password', {
+    method: 'POST',
+    body: { resetToken: verified.data.resetToken, password: '9999' },
+  });
+  check('همان اجازهٔ تغییر رمز دوباره قابل استفاده نیست', resetReuse.status === 410, resetReuse.status);
+
+  const oldPass = await new Client('reset-old').call('/auth/login', { method: 'POST', body: { phone: resetPhone, password: '1234' } });
+  check('رمز قبلی بعد از تغییر کار نمی‌کند', oldPass.status === 401, oldPass.status);
+
+  const newPass = await new Client('reset-new').call('/auth/login', { method: 'POST', body: { phone: resetPhone, password: '5678' } });
+  check('۹) ورود با رمز جدید انجام می‌شود', newPass.status === 200, JSON.stringify(newPass.data));
+
   // 7) محدودیت باشگاه
   const manager2 = new Client('manager2');
   const regOther = await manager2.call('/auth/register-manager', {

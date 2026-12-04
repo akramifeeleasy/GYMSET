@@ -138,6 +138,23 @@ const SCHEMA = [
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // فراموشی رمز: هر درخواست یک ردیف؛ کد و توکن بازیابی فقط به‌صورت هش/تصادفی ذخیره می‌شود
+  `CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    phone TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consumed INTEGER NOT NULL DEFAULT 0,
+    channel TEXT NOT NULL DEFAULT 'sandbox',
+    reset_token TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at TEXT NOT NULL,
+    token_expires_at TEXT NOT NULL DEFAULT '',
+    used_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id, id)`,
+  `CREATE INDEX IF NOT EXISTS password_resets_token ON password_resets (reset_token)`,
   `CREATE TABLE IF NOT EXISTS athlete_plans (
     athlete_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
@@ -1291,6 +1308,177 @@ async function login(request, db) {
   if (!(await verifyPassword(password, user.password))) throw new HttpError(401, 'شماره موبایل یا رمز اشتباه است');
 
   return json(mePayload(user), 200, await startSession(db, user.id));
+}
+
+/* ------------------------------------------------------------------ */
+/* فراموشی رمز: کد یک‌بارمصرف پیامکی + ثبت رمز جدید                     */
+/* ------------------------------------------------------------------ */
+
+const RESET_CODE_MINUTES = 5; // عمر کد پیامکی
+const RESET_TOKEN_MINUTES = 10; // عمر اجازهٔ ثبت رمز جدید بعد از تأیید کد
+const RESET_MAX_ATTEMPTS = 5; // تعداد تلاش برای یک کد
+const RESET_RESEND_SECONDS = 60; // فاصلهٔ مجاز بین دو ارسال
+
+// تنظیمات پیامک: با تنظیم KAVENEGAR_API_KEY ارسال واقعی انجام می‌شود.
+// تا وقتی کلیدی تنظیم نشده باشد، حالت آزمایشی است و کد در پاسخ API برمی‌گردد
+// تا بتوان فلو را کامل تست کرد؛ به‌محض گذاشتن کلید، دیگر کد برنمی‌گردد.
+function smsSettings(env) {
+  const key = String(env?.KAVENEGAR_API_KEY ?? '').trim();
+  return {
+    key,
+    template: String(env?.KAVENEGAR_TEMPLATE ?? '').trim() || 'gymset-verify',
+    sandbox: !key,
+  };
+}
+
+// ارسال کد با متد verify/lookup کاوه‌نگار (قالب پیامک باید در پنل ساخته شود)
+async function sendVerificationSms(settings, phone, code) {
+  if (settings.sandbox) return false;
+  const qs = new URLSearchParams({ receptor: phone, token: code, template: settings.template });
+  let res;
+  try {
+    res = await fetch(`https://api.kavenegar.com/v1/${encodeURIComponent(settings.key)}/verify/lookup.json?${qs}`);
+  } catch {
+    throw new HttpError(502, 'ارتباط با سرویس پیامک برقرار نشد؛ چند لحظه بعد دوباره تلاش کنید');
+  }
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+    /* پاسخ غیر JSON */
+  }
+  if (!res.ok || Number(payload?.return?.status) !== 200) {
+    throw new HttpError(502, 'ارسال پیامک انجام نشد؛ چند لحظه بعد دوباره تلاش کنید');
+  }
+  return true;
+}
+
+// درخواست کد بازیابی رمز
+async function forgotPassword(request, db, env) {
+  const body = await readBody(request);
+  const phone = normalizePhone(body.phone);
+  if (!isValidPhone(phone)) throw new HttpError(400, 'شماره موبایل باید با ۰۹ شروع شود و ۱۱ رقم باشد');
+
+  const user = await db.prepare('SELECT id FROM users WHERE phone = ?').bind(phone).first();
+  if (!user) throw new HttpError(404, 'این شماره در اپ ثبت نشده است؛ اول ثبت‌نام کنید');
+
+  const recent = await db
+    .prepare(
+      `SELECT id FROM password_resets
+       WHERE user_id = ? AND created_at > datetime('now', '-${RESET_RESEND_SECONDS} seconds')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(user.id)
+    .first();
+  if (recent) throw new HttpError(429, 'کد قبلی همین حالا فرستاده شده؛ یک دقیقه بعد دوباره تلاش کنید');
+
+  const settings = smsSettings(env);
+  const code = String(Number(crypto.getRandomValues(new Uint32Array(1))[0]) % 10000).padStart(4, '0');
+  const codeHash = await hashPassword(code);
+
+  // کدهای قبلی همین کاربر باطل می‌شوند تا فقط آخرین کد معتبر باشد
+  await db.prepare('UPDATE password_resets SET consumed = 1 WHERE user_id = ? AND consumed = 0').bind(user.id).run();
+  await db
+    .prepare(
+      `INSERT INTO password_resets (user_id, phone, code_hash, channel, expires_at)
+       VALUES (?, ?, ?, ?, datetime('now', '+${RESET_CODE_MINUTES} minutes'))`,
+    )
+    .bind(user.id, phone, codeHash, settings.sandbox ? 'sandbox' : 'kavenegar')
+    .run();
+
+  const row = await db
+    .prepare('SELECT id FROM password_resets WHERE user_id = ? ORDER BY id DESC LIMIT 1')
+    .bind(user.id)
+    .first();
+
+  try {
+    await sendVerificationSms(settings, phone, code);
+  } catch (err) {
+    // اگر پیامک نرفت کد را نگه نمی‌داریم تا دوباره بتوان درخواست داد
+    await db.prepare('DELETE FROM password_resets WHERE id = ?').bind(row.id).run();
+    throw err;
+  }
+
+  return json({
+    ok: true,
+    phone,
+    sandbox: settings.sandbox,
+    // کد فقط در حالت آزمایشی (بدون کلید پیامک) برمی‌گردد
+    code: settings.sandbox ? code : undefined,
+    expiresIn: RESET_CODE_MINUTES * 60,
+  });
+}
+
+// تأیید کد پیامکی و صدور اجازهٔ ثبت رمز جدید
+async function verifyResetCode(request, db) {
+  const body = await readBody(request);
+  const phone = normalizePhone(body.phone);
+  const code = toEnDigits(String(body.code ?? '')).trim();
+  if (!isValidPhone(phone) || !/^\d{4}$/.test(code)) {
+    throw new HttpError(400, 'شماره موبایل و کد ۴ رقمی را وارد کنید');
+  }
+
+  const user = await db.prepare('SELECT id FROM users WHERE phone = ?').bind(phone).first();
+  if (!user) throw new HttpError(404, 'این شماره در اپ ثبت نشده است');
+
+  const row = await db
+    .prepare(
+      `SELECT * FROM password_resets
+       WHERE user_id = ? AND consumed = 0 AND expires_at > datetime('now')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(user.id)
+    .first();
+  if (!row) throw new HttpError(410, 'کد منقضی یا باطل شده است؛ دوباره کد بگیرید');
+
+  if (Number(row.attempts) >= RESET_MAX_ATTEMPTS) {
+    await db.prepare('UPDATE password_resets SET consumed = 1 WHERE id = ?').bind(row.id).run();
+    throw new HttpError(429, 'تلاش‌های اشتباه زیاد شد؛ دوباره کد بگیرید');
+  }
+
+  if (!(await verifyPassword(code, row.code_hash))) {
+    await db.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').bind(row.id).run();
+    throw new HttpError(400, 'کد واردشده درست نیست');
+  }
+
+  const token = hex(crypto.getRandomValues(new Uint8Array(16)));
+  await db
+    .prepare(
+      `UPDATE password_resets SET reset_token = ?, token_expires_at = datetime('now', '+${RESET_TOKEN_MINUTES} minutes')
+       WHERE id = ?`,
+    )
+    .bind(token, row.id)
+    .run();
+  return json({ ok: true, resetToken: token, expiresIn: RESET_TOKEN_MINUTES * 60 });
+}
+
+// ثبت رمز جدید با اجازهٔ صادرشده در گام قبل
+async function resetPassword(request, db) {
+  const body = await readBody(request);
+  const token = String(body.resetToken ?? '').trim();
+  const password = toEnDigits(String(body.password ?? '')).trim();
+  if (!/^\d{4}$/.test(password)) throw new HttpError(400, 'رمز جدید باید دقیقاً ۴ رقم باشد');
+  if (!/^[a-f0-9]{32}$/.test(token)) throw new HttpError(400, 'اجازهٔ تغییر رمز معتبر نیست؛ دوباره کد بگیرید');
+
+  const row = await db
+    .prepare(
+      `SELECT * FROM password_resets
+       WHERE reset_token = ? AND consumed = 0 AND token_expires_at > datetime('now')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(token)
+    .first();
+  if (!row) throw new HttpError(410, 'زمان تغییر رمز گذشته است؛ دوباره کد بگیرید');
+
+  const passwordHash = await hashPassword(password);
+  await db.prepare('UPDATE users SET password = ? WHERE id = ?').bind(passwordHash, row.user_id).run();
+  await db
+    .prepare("UPDATE password_resets SET consumed = 1, used_at = datetime('now') WHERE id = ?")
+    .bind(row.id)
+    .run();
+  // همهٔ نشست‌های قبلی همین کاربر بسته می‌شوند
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id).run();
+  return json({ ok: true });
 }
 
 async function logout(request, db) {
@@ -3002,6 +3190,9 @@ export function createApp(getDb, getEnv = () => ({})) {
       if (method === 'POST' && path === '/auth/register-coach') return await registerCoach(request, db);
       if (method === 'POST' && path === '/auth/register-athlete') return await registerAthlete(request, db);
       if (method === 'POST' && path === '/auth/login') return await login(request, db);
+      if (method === 'POST' && path === '/auth/forgot-password') return await forgotPassword(request, db, env);
+      if (method === 'POST' && path === '/auth/verify-code') return await verifyResetCode(request, db);
+      if (method === 'POST' && path === '/auth/reset-password') return await resetPassword(request, db);
       if (method === 'POST' && path === '/auth/logout') return await logout(request, db);
       if (method === 'GET' && path === '/me') return await me(request, db);
 
