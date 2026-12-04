@@ -703,7 +703,7 @@ function forgotForm() {
     </div>
     ${
       f.sandbox && f.code
-        ? `<div class="hint block">سرویس پیامک هنوز وصل نشده است؛ در این حالت کد شما <b dir="ltr">${esc(f.code)}</b> است.</div>`
+        ? `<div class="hint block">کد تأیید شما <b dir="ltr">${esc(f.code)}</b> است.</div>`
         : ''
     }
     <div class="field">
