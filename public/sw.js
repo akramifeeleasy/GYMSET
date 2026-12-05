@@ -1,7 +1,7 @@
 // سرویس‌ورکر جیم‌ست — «کش اول» برای پوستهٔ اپ: صفحه آنی باز می‌شود و
 // نسخهٔ تازه در پس‌زمینه گرفته و برای باز شدن بعدی جایگزین می‌شود.
 // درخواست‌های /api همیشه از شبکه می‌روند و کش نمی‌شوند.
-const VERSION = 'gymset-v1.17';
+const VERSION = 'gymset-v1.18';
 const JS_END = '/*gymset-end*/';
 // فقط سه فایل حیاتی پیش‌کش می‌شوند؛ درخواست موازی زیاد روی پروکسی/شبکهٔ ضعیف
 // خودش باعث گیرکردن می‌شود. بقیهٔ فایل‌ها در اولین استفاده کش می‌شوند.
@@ -27,28 +27,39 @@ async function putIfComplete(cache, key, res) {
   cache.put(key, res.clone()).catch(() => {});
 }
 
+// آیا نسخهٔ کش‌شده سالم است؟ (همان نشانهٔ پایان فایل JS)
+async function cachedIsComplete(cache, url) {
+  const hit = await cache.match(url);
+  if (!hit) return false;
+  if (!/\.js(\?|$)/.test(url) && url !== '/app.js') return true;
+  try {
+    return (await hit.clone().text()).trimEnd().endsWith(JS_END);
+  } catch {
+    return false;
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      // کش قبلی با همین نام پاک می‌شود تا هیچ نسخهٔ نصفه‌کاره‌ای باقی نماند.
-      await caches.delete(VERSION);
+      // اسم کش با نسخه عوض می‌شود، پس لازم نیست چیزی را در حین نصب پاک کنیم؛
+      // پاک‌کردن هم‌زمان با درخواست‌های صفحه، خودش باعث گیرکردن کش می‌شد.
       const cache = await caches.open(VERSION);
-      // هر فایل جدا و با محدودیت زمانی گرفته می‌شود تا یک درخواستِ گیرکرده
-      // نصب سرویس‌ورکر را برای همیشه معلق نگه ندارد.
-      await Promise.all(
-        SHELL.map(async (url) => {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 8000);
-          try {
-            const res = await fetch(url, { signal: ctrl.signal, cache: 'reload' });
-            await putIfComplete(cache, url, res);
-          } catch {
-            // فایل در دسترس نبود؛ از شبکه در اولین استفاده گرفته می‌شود.
-          } finally {
-            clearTimeout(timer);
-          }
-        }),
-      );
+      // تک‌تک و پشت‌سرهم گرفته می‌شود: چند اتصال تازهٔ هم‌زمان روی پروکسی/شبکهٔ
+      // ضعیف همه با هم گیر می‌کنند. هر فایل هم محدودیت زمانی دارد.
+      for (const url of SHELL) {
+        if (await cachedIsComplete(cache, url)) continue;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const res = await fetch(url, { signal: ctrl.signal, cache: 'reload' });
+          await putIfComplete(cache, url, res);
+        } catch {
+          // فایل در دسترس نبود؛ از شبکه در اولین استفاده گرفته می‌شود.
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       await self.skipWaiting();
     })(),
   );
@@ -58,7 +69,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== VERSION && k.startsWith('gymset-')).map((k) => caches.delete(k))),
+      )
       .then(() => self.clients.claim()),
   );
 });

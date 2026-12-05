@@ -392,7 +392,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۱۷';
+const APP_VERSION = '۱.۱۸';
 
 function shell(content) {
   const u = state.me.user;
