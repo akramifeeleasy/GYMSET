@@ -173,6 +173,17 @@ const SCHEMA = [
     read_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // ایندکس‌های پرس‌وجوهای پرتکرار پنل‌ها (با نسخهٔ ۲ اسکیما اضافه شدند)
+  `CREATE INDEX IF NOT EXISTS users_gym_role ON users (gym_id, role)`,
+  `CREATE INDEX IF NOT EXISTS classes_gym ON classes (gym_id, weekday, time)`,
+  `CREATE INDEX IF NOT EXISTS classes_coach ON classes (coach_id, weekday, time)`,
+  `CREATE INDEX IF NOT EXISTS enrollments_athlete ON enrollments (athlete_id, id)`,
+  `CREATE INDEX IF NOT EXISTS enrollments_class ON enrollments (class_id, id)`,
+  `CREATE INDEX IF NOT EXISTS requests_gym_status ON requests (gym_id, status)`,
+  `CREATE INDEX IF NOT EXISTS requests_athlete ON requests (athlete_id, id)`,
+  `CREATE INDEX IF NOT EXISTS requests_peer ON requests (peer_athlete_id)`,
+  `CREATE INDEX IF NOT EXISTS notifications_user ON notifications (user_id, id)`,
+  `CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)`,
 ];
 
 const SESSION_COOKIE = 'gymset_sid';
@@ -198,6 +209,22 @@ function json(data, status = 200, headers = {}) {
       ...headers,
     },
   });
+}
+
+// اجرای موازی کوئری‌های مستقل: هر تحدید به یک رفت‌وبرگشت D1 تبدیل می‌شود نه n تا.
+// D1 برای هر فراخوانی Worker حداکثر ۶ اتصال هم‌زمان می‌دهد، پس موج‌ها ۶تایی‌اند.
+const PARALLEL_QUERIES = 6;
+
+async function inWaves(tasks, limit = PARALLEL_QUERIES) {
+  const out = new Array(tasks.length);
+  for (let start = 0; start < tasks.length; start += limit) {
+    const slice = tasks.slice(start, start + limit);
+    const done = await Promise.all(slice.map((run) => run()));
+    done.forEach((value, index) => {
+      out[start + index] = value;
+    });
+  }
+  return out;
 }
 
 function toEnDigits(value) {
@@ -362,7 +389,7 @@ function sessionPlan(startAt, schedules, sessions, endDate = '') {
 
 // نسخهٔ ساختار داده: هر بار که SCHEMA یا مایگریشن‌ها عوض شود یکی بالا می‌رود.
 // با این نشانه، cold start فقط یک خواندن سبک انجام می‌دهد نه ۲۱ دستور CREATE و ۵ مایگریشن.
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 const MAINTENANCE_MINUTES = 5; // فاصلهٔ مجاز بین دو بار منقضی‌کردن درخواست‌های قدیمی
 
 let ready = null;
@@ -758,8 +785,13 @@ async function sessionLock(db, athleteId, classId, date, excludeId = 0) {
 
 // همهٔ جلسات قفل‌شدهٔ یک ورزشکار: کلید «classId|date»
 async function lockedSessionsOf(db, athleteId) {
+  return lockedSessionsFrom(await activeRequestRows(db), athleteId);
+}
+
+// همان محاسبه، ولی روی ردیف‌هایی که از قبل خوانده شده‌اند (برای صرفه‌جویی در یک کوئری)
+function lockedSessionsFrom(rows, athleteId) {
   const set = new Set();
-  for (const row of await activeRequestRows(db)) {
+  for (const row of rows || []) {
     for (const pair of requestPairs(row)) {
       if (Number(row.athlete_id) === Number(athleteId) && pair.from) {
         set.add(`${row.from_class_id}|${pair.from}`);
@@ -1644,214 +1676,227 @@ async function managerOverview(request, db) {
   const user = await requireUser(request, db, 'manager');
   const gymId = user.gym_id;
 
-  const count = async (sql) => {
-    const row = await db.prepare(sql).bind(gymId).first();
-    return Number(row?.n || 0);
-  };
-  const counts = {
-    athletes: await count(`SELECT COUNT(*) AS n FROM users WHERE role = 'athlete' AND gym_id = ?`),
-    coaches: await count(`SELECT COUNT(*) AS n FROM users WHERE role = 'coach' AND gym_id = ?`),
-    classes: await count('SELECT COUNT(*) AS n FROM classes WHERE gym_id = ?'),
-    sports: await count('SELECT COUNT(*) AS n FROM gym_sports WHERE gym_id = ?'),
-    pending: await count(
-      `SELECT COUNT(*) AS n FROM requests WHERE gym_id = ? AND status IN ('pending', 'coach_pending')`,
-    ),
-  };
-
   const weekday = tehranWeekday();
-  const today = await db
-    .prepare(
-      `${CLASSES_SELECT}
-       WHERE c.gym_id = ?
-         AND EXISTS (SELECT 1 FROM class_schedules s WHERE s.class_id = c.id AND s.weekday = ?)
-       ORDER BY (SELECT MIN(s.time) FROM class_schedules s WHERE s.class_id = c.id AND s.weekday = ?)`,
-    )
-    .bind(gymId, weekday, weekday)
-    .all();
 
-  const requests = await db
-    .prepare(
-      `${REQUESTS_SELECT}
-       WHERE r.gym_id = ?
-       ORDER BY CASE WHEN r.status IN ('pending', 'coach_pending', 'peer_pending') THEN 0
-                     WHEN r.status = 'approved' THEN 1 ELSE 2 END, r.created_at DESC`,
-    )
-    .bind(gymId)
-    .all();
+  // پنج شمارنده در یک کوئری و کوئری‌های مستقل با هم اجرا می‌شوند:
+  // پنل مدیر از ده رفت‌وبرگشت پشت‌سرهم به دو موج می‌رسد
+  const [counters, today, requests, coaches, athletes, classAthletes] = await inWaves([
+    () =>
+      db
+        .prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM users WHERE role = 'athlete' AND gym_id = ?) AS athletes,
+             (SELECT COUNT(*) FROM users WHERE role = 'coach' AND gym_id = ?) AS coaches,
+             (SELECT COUNT(*) FROM classes WHERE gym_id = ?) AS classes,
+             (SELECT COUNT(*) FROM gym_sports WHERE gym_id = ?) AS sports,
+             (SELECT COUNT(*) FROM requests WHERE gym_id = ? AND status IN ('pending', 'coach_pending')) AS pending`,
+        )
+        .bind(gymId, gymId, gymId, gymId, gymId)
+        .first(),
+    () =>
+      db
+        .prepare(
+          `${CLASSES_SELECT}
+           WHERE c.gym_id = ?
+             AND EXISTS (SELECT 1 FROM class_schedules s WHERE s.class_id = c.id AND s.weekday = ?)
+           ORDER BY (SELECT MIN(s.time) FROM class_schedules s WHERE s.class_id = c.id AND s.weekday = ?)`,
+        )
+        .bind(gymId, weekday, weekday)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `${REQUESTS_SELECT}
+           WHERE r.gym_id = ?
+           ORDER BY CASE WHEN r.status IN ('pending', 'coach_pending', 'peer_pending') THEN 0
+                         WHEN r.status = 'approved' THEN 1 ELSE 2 END, r.created_at DESC`,
+        )
+        .bind(gymId)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `SELECT u.id, u.name, u.phone,
+                  (SELECT GROUP_CONCAT(cs.sport, '، ') FROM coach_sports cs WHERE cs.user_id = u.id) AS sports,
+                  (SELECT COUNT(*) FROM classes c WHERE c.coach_id = u.id) AS classes,
+                  (SELECT COUNT(DISTINCT e.athlete_id) FROM enrollments e JOIN classes c2 ON c2.id = e.class_id WHERE c2.coach_id = u.id) AS athletes
+           FROM users u WHERE u.role = 'coach' AND u.gym_id = ? ORDER BY u.name`,
+        )
+        .bind(gymId)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `SELECT u.id, u.name, u.phone,
+                  (SELECT c.name FROM enrollments e JOIN classes c ON c.id = e.class_id
+                    WHERE e.athlete_id = u.id AND (e.manager_approved = 1 OR e.coach_approved = 1) ORDER BY e.id DESC LIMIT 1) AS class_name,
+                  (SELECT cu.name FROM enrollments e JOIN classes c ON c.id = e.class_id JOIN users cu ON cu.id = c.coach_id
+                    WHERE e.athlete_id = u.id AND (e.manager_approved = 1 OR e.coach_approved = 1) ORDER BY e.id DESC LIMIT 1) AS coach_name
+           FROM users u WHERE u.role = 'athlete' AND u.gym_id = ? ORDER BY u.name`,
+        )
+        .bind(gymId)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `SELECT c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
+                  u.id AS athlete_id, u.name AS athlete_name, u.phone AS athlete_phone,
+                  e.fee, e.payment_status
+           FROM enrollments e
+           JOIN classes c ON c.id = e.class_id
+           JOIN users u ON u.id = e.athlete_id
+           JOIN users cu ON cu.id = c.coach_id
+           WHERE c.gym_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
+           ORDER BY c.name, u.name`,
+        )
+        .bind(gymId)
+        .all(),
+  ]);
 
-  const coaches = await db
-    .prepare(
-      `SELECT u.id, u.name, u.phone,
-              (SELECT GROUP_CONCAT(cs.sport, '، ') FROM coach_sports cs WHERE cs.user_id = u.id) AS sports,
-              (SELECT COUNT(*) FROM classes c WHERE c.coach_id = u.id) AS classes,
-              (SELECT COUNT(DISTINCT e.athlete_id) FROM enrollments e JOIN classes c2 ON c2.id = e.class_id WHERE c2.coach_id = u.id) AS athletes
-       FROM users u WHERE u.role = 'coach' AND u.gym_id = ? ORDER BY u.name`,
-    )
-    .bind(gymId)
-    .all();
+  const [pendingEnrollments, allClasses] = await inWaves([
+    () =>
+      db
+        .prepare(
+          `SELECT e.id, e.created_at, e.manager_approved, e.coach_approved, e.fee, e.payment_status,
+                  u.name AS athlete_name, u.phone AS athlete_phone,
+                  c.name AS class_name, cu.name AS coach_name,
+                  (SELECT pr.id FROM payment_receipts pr
+                    WHERE pr.enrollment_id = e.id AND pr.status = 'pending' ORDER BY pr.id DESC LIMIT 1) AS receipt_id
+           FROM enrollments e
+           JOIN users u ON u.id = e.athlete_id
+           JOIN classes c ON c.id = e.class_id
+           JOIN users cu ON cu.id = c.coach_id
+           WHERE c.gym_id = ? AND NOT ((e.manager_approved = 1 OR e.coach_approved = 1)
+                  AND (e.fee = 0 OR e.payment_status = 'paid'))
+           ORDER BY e.id DESC`,
+        )
+        .bind(gymId)
+        .all(),
+    () => db.prepare(`${CLASSES_SELECT} WHERE c.gym_id = ? ORDER BY c.weekday, c.time`).bind(gymId).all(),
+  ]);
 
-  const athletes = await db
-    .prepare(
-      `SELECT u.id, u.name, u.phone,
-              (SELECT c.name FROM enrollments e JOIN classes c ON c.id = e.class_id
-                WHERE e.athlete_id = u.id AND (e.manager_approved = 1 OR e.coach_approved = 1) ORDER BY e.id DESC LIMIT 1) AS class_name,
-              (SELECT cu.name FROM enrollments e JOIN classes c ON c.id = e.class_id JOIN users cu ON cu.id = c.coach_id
-                WHERE e.athlete_id = u.id AND (e.manager_approved = 1 OR e.coach_approved = 1) ORDER BY e.id DESC LIMIT 1) AS coach_name
-       FROM users u WHERE u.role = 'athlete' AND u.gym_id = ? ORDER BY u.name`,
-    )
-    .bind(gymId)
-    .all();
+  const [todayList, classList] = await inWaves([
+    () => attachSchedules(db, today.results),
+    () => attachSchedules(db, allClasses.results),
+  ]);
 
-  // ورزشکاران به تفکیک کلاس، همراه با وضعیت شهریهٔ هر ثبت‌نام (صفحهٔ «ورزشکاران باشگاه»)
-  const classAthletes = await db
-    .prepare(
-      `SELECT c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
-              u.id AS athlete_id, u.name AS athlete_name, u.phone AS athlete_phone,
-              e.fee, e.payment_status
-       FROM enrollments e
-       JOIN classes c ON c.id = e.class_id
-       JOIN users u ON u.id = e.athlete_id
-       JOIN users cu ON cu.id = c.coach_id
-       WHERE c.gym_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
-       ORDER BY c.name, u.name`,
-    )
-    .bind(gymId)
-    .all();
-
-  // ثبت‌نام‌هایی که هنوز نه مدیر و نه مربی تأییدشان نکرده‌اند
-  const pendingEnrollments = await db
-    .prepare(
-      `SELECT e.id, e.created_at, e.manager_approved, e.coach_approved, e.fee, e.payment_status,
-              u.name AS athlete_name, u.phone AS athlete_phone,
-              c.name AS class_name, cu.name AS coach_name,
-              (SELECT pr.id FROM payment_receipts pr
-                WHERE pr.enrollment_id = e.id AND pr.status = 'pending' ORDER BY pr.id DESC LIMIT 1) AS receipt_id
-       FROM enrollments e
-       JOIN users u ON u.id = e.athlete_id
-       JOIN classes c ON c.id = e.class_id
-       JOIN users cu ON cu.id = c.coach_id
-       WHERE c.gym_id = ? AND NOT ((e.manager_approved = 1 OR e.coach_approved = 1)
-              AND (e.fee = 0 OR e.payment_status = 'paid'))
-       ORDER BY e.id DESC`,
-    )
-    .bind(gymId)
-    .all();
-
-  const allClasses = await db
-    .prepare(`${CLASSES_SELECT} WHERE c.gym_id = ? ORDER BY c.weekday, c.time`)
-    .bind(gymId)
-    .all();
+  const counts = {
+    athletes: Number(counters?.athletes || 0),
+    coaches: Number(counters?.coaches || 0),
+    classes: Number(counters?.classes || 0),
+    sports: Number(counters?.sports || 0),
+    pending: Number(counters?.pending || 0),
+  };
 
   return json({
     counts,
-    today: await attachSchedules(db, today.results),
+    today: todayList,
     requests: requests.results || [],
     coaches: coaches.results || [],
     athletes: athletes.results || [],
     classAthletes: classAthletes.results || [],
     pendingEnrollments: pendingEnrollments.results || [],
-    classes: await attachSchedules(db, allClasses.results),
-    todayWeekday: tehranWeekday(),
+    classes: classList,
+    todayWeekday: weekday,
   });
 }
 
 async function coachOverview(request, db) {
   const user = await requireUser(request, db, 'coach');
 
-  const sports = await db
-    .prepare('SELECT sport FROM coach_sports WHERE user_id = ? ORDER BY sport')
-    .bind(user.id)
-    .all();
+  // همهٔ کوئری‌های مستقل این پنل با هم می‌روند: دو موج به‌جای نه رفت‌وبرگشت پشت‌سرهم
+  const [sports, classes, athleteRow, requests, athletes, classAthletes] = await inWaves([
+    () => db.prepare('SELECT sport FROM coach_sports WHERE user_id = ? ORDER BY sport').bind(user.id).all(),
+    () =>
+      db
+        .prepare(`${CLASSES_SELECT} WHERE c.coach_id = ? AND c.gym_id = ? ORDER BY c.weekday, c.time`)
+        .bind(user.id, user.gym_id)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `SELECT COUNT(DISTINCT e.athlete_id) AS n FROM enrollments e JOIN classes c ON c.id = e.class_id
+           WHERE c.coach_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)`,
+        )
+        .bind(user.id)
+        .first(),
+    () =>
+      db
+        .prepare(
+          `${REQUESTS_SELECT}
+           WHERE r.gym_id = ? AND fc.coach_id = ?
+           ORDER BY CASE WHEN r.status IN ('pending', 'coach_pending', 'peer_pending') THEN 0
+                         WHEN r.status = 'approved' THEN 1 ELSE 2 END, r.created_at DESC`,
+        )
+        .bind(user.gym_id, user.id)
+        .all(),
+    // فهرست ورزشکاران کلاس‌های این مربی (برای صفحهٔ «ورزشکاران من»)
+    () =>
+      db
+        .prepare(
+          `SELECT u.id, u.name, u.phone,
+                  (SELECT c.name FROM enrollments e JOIN classes c ON c.id = e.class_id
+                    WHERE e.athlete_id = u.id AND c.coach_id = ? ORDER BY e.id DESC LIMIT 1) AS class_name,
+                  (SELECT p.body FROM athlete_plans p
+                    WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_body,
+                  (SELECT p.body FROM athlete_plans p
+                    WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_body,
+                  (SELECT p.updated_at FROM athlete_plans p
+                    WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_updated,
+                  (SELECT p.updated_at FROM athlete_plans p
+                    WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_updated
+           FROM users u
+           WHERE u.role = 'athlete' AND u.gym_id = ?
+             AND EXISTS (SELECT 1 FROM enrollments e JOIN classes c ON c.id = e.class_id
+                         WHERE e.athlete_id = u.id AND c.coach_id = ?
+                           AND (e.manager_approved = 1 OR e.coach_approved = 1))
+           ORDER BY u.name`,
+        )
+        .bind(user.id, user.gym_id, user.id)
+        .all(),
+    // ورزشکاران کلاس‌های این مربی به تفکیک کلاس، همراه با وضعیت شهریهٔ هر ثبت‌نام
+    () =>
+      db
+        .prepare(
+          `SELECT c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
+                  u.id AS athlete_id, u.name AS athlete_name, u.phone AS athlete_phone,
+                  e.fee, e.payment_status,
+                  (SELECT p.body FROM athlete_plans p
+                    WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_body,
+                  (SELECT p.body FROM athlete_plans p
+                    WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_body
+           FROM enrollments e
+           JOIN classes c ON c.id = e.class_id
+           JOIN users u ON u.id = e.athlete_id
+           JOIN users cu ON cu.id = c.coach_id
+           WHERE c.gym_id = ? AND c.coach_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
+           ORDER BY c.name, u.name`,
+        )
+        .bind(user.gym_id, user.id)
+        .all(),
+  ]);
 
-  const classes = await db
-    .prepare(`${CLASSES_SELECT} WHERE c.coach_id = ? AND c.gym_id = ? ORDER BY c.weekday, c.time`)
-    .bind(user.id, user.gym_id)
-    .all();
-  const classList = await attachSchedules(db, classes.results);
-
-  const athleteRow = await db
-    .prepare(
-      `SELECT COUNT(DISTINCT e.athlete_id) AS n FROM enrollments e JOIN classes c ON c.id = e.class_id
-       WHERE c.coach_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)`,
-    )
-    .bind(user.id)
-    .first();
-
-  const requests = await db
-    .prepare(
-      `${REQUESTS_SELECT}
-       WHERE r.gym_id = ? AND fc.coach_id = ?
-       ORDER BY CASE WHEN r.status IN ('pending', 'coach_pending', 'peer_pending') THEN 0
-                     WHEN r.status = 'approved' THEN 1 ELSE 2 END, r.created_at DESC`,
-    )
-    .bind(user.gym_id, user.id)
-    .all();
-
-  // فهرست ورزشکاران کلاس‌های این مربی (برای صفحهٔ «ورزشکاران من»)
-  const athletes = await db
-    .prepare(
-      `SELECT u.id, u.name, u.phone,
-              (SELECT c.name FROM enrollments e JOIN classes c ON c.id = e.class_id
-                WHERE e.athlete_id = u.id AND c.coach_id = ? ORDER BY e.id DESC LIMIT 1) AS class_name,
-              (SELECT p.body FROM athlete_plans p
-                WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_body,
-              (SELECT p.body FROM athlete_plans p
-                WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_body,
-              (SELECT p.updated_at FROM athlete_plans p
-                WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_updated,
-              (SELECT p.updated_at FROM athlete_plans p
-                WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_updated
-       FROM users u
-       WHERE u.role = 'athlete' AND u.gym_id = ?
-         AND EXISTS (SELECT 1 FROM enrollments e JOIN classes c ON c.id = e.class_id
-                     WHERE e.athlete_id = u.id AND c.coach_id = ?
-                       AND (e.manager_approved = 1 OR e.coach_approved = 1))
-       ORDER BY u.name`,
-    )
-    .bind(user.id, user.gym_id, user.id)
-    .all();
-
-  // ورزشکاران کلاس‌های این مربی به تفکیک کلاس، همراه با وضعیت شهریهٔ هر ثبت‌نام
-  const classAthletes = await db
-    .prepare(
-      `SELECT c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
-              u.id AS athlete_id, u.name AS athlete_name, u.phone AS athlete_phone,
-              e.fee, e.payment_status,
-              (SELECT p.body FROM athlete_plans p
-                WHERE p.athlete_id = u.id AND p.kind = 'training') AS training_body,
-              (SELECT p.body FROM athlete_plans p
-                WHERE p.athlete_id = u.id AND p.kind = 'nutrition') AS nutrition_body
-       FROM enrollments e
-       JOIN classes c ON c.id = e.class_id
-       JOIN users u ON u.id = e.athlete_id
-       JOIN users cu ON cu.id = c.coach_id
-       WHERE c.gym_id = ? AND c.coach_id = ? AND (e.manager_approved = 1 OR e.coach_approved = 1)
-       ORDER BY c.name, u.name`,
-    )
-    .bind(user.gym_id, user.id)
-    .all();
-
-  // ثبت‌نام‌های کلاس‌های این مربی که هنوز هیچ‌کدام از مدیر یا مربی تأییدشان نکرده‌اند
-  const pendingEnrollments = await db
-    .prepare(
-      `SELECT e.id, e.created_at, e.manager_approved, e.coach_approved, e.fee, e.payment_status,
-              u.name AS athlete_name, u.phone AS athlete_phone,
-              c.name AS class_name,
-              (SELECT pr.id FROM payment_receipts pr
-                WHERE pr.enrollment_id = e.id AND pr.status = 'pending' ORDER BY pr.id DESC LIMIT 1) AS receipt_id
-       FROM enrollments e
-       JOIN users u ON u.id = e.athlete_id
-       JOIN classes c ON c.id = e.class_id
-       WHERE c.coach_id = ? AND (e.coach_approved = 0 OR e.payment_status = 'receipt')
-       ORDER BY e.id DESC`,
-    )
-    .bind(user.id)
-    .all();
-
-  const gymSportRows = await db
-    .prepare('SELECT id, name FROM gym_sports WHERE gym_id = ? ORDER BY name')
-    .bind(user.gym_id)
-    .all();
+  const [pendingEnrollments, gymSportRows, classList] = await inWaves([
+    // ثبت‌نام‌های کلاس‌های این مربی که هنوز هیچ‌کدام از مدیر یا مربی تأییدشان نکرده‌اند
+    () =>
+      db
+        .prepare(
+          `SELECT e.id, e.created_at, e.manager_approved, e.coach_approved, e.fee, e.payment_status,
+                  u.name AS athlete_name, u.phone AS athlete_phone,
+                  c.name AS class_name,
+                  (SELECT pr.id FROM payment_receipts pr
+                    WHERE pr.enrollment_id = e.id AND pr.status = 'pending' ORDER BY pr.id DESC LIMIT 1) AS receipt_id
+           FROM enrollments e
+           JOIN users u ON u.id = e.athlete_id
+           JOIN classes c ON c.id = e.class_id
+           WHERE c.coach_id = ? AND (e.coach_approved = 0 OR e.payment_status = 'receipt')
+           ORDER BY e.id DESC`,
+        )
+        .bind(user.id)
+        .all(),
+    () => db.prepare('SELECT id, name FROM gym_sports WHERE gym_id = ? ORDER BY name').bind(user.gym_id).all(),
+    () => attachSchedules(db, classes.results),
+  ]);
 
   return json({
     sports: (sports.results || []).map((r) => r.sport),
@@ -2146,36 +2191,95 @@ async function decideRequest(request, db, requestId) {
 
 async function athleteOverview(request, db) {
   const user = await requireUser(request, db, 'athlete');
-  const myClasses = await athleteClasses(db, user.id);
-  // کلاس‌هایی که ثبت‌نامشان هنوز تأیید نشده (نباید دوباره قابل ثبت‌نام باشند)
-  const allEnrollRows = await db
-    .prepare('SELECT class_id FROM enrollments WHERE athlete_id = ?')
-    .bind(user.id)
-    .all();
+  // پنل ورزشکار: کوئری‌های مستقل در دو موج موازی می‌روند (قبلاً ده تا پشت‌سرهم بود)
+  const [myClasses, allEnrollRows, pendingRows, gymClassRows, coachRows, requests] = await inWaves([
+    () => athleteClasses(db, user.id),
+    // کلاس‌هایی که ثبت‌نامشان هنوز تأیید نشده (نباید دوباره قابل ثبت‌نام باشند)
+    () => db.prepare('SELECT class_id FROM enrollments WHERE athlete_id = ?').bind(user.id).all(),
+    () =>
+      db
+        .prepare(
+          `SELECT e.id, e.created_at, e.manager_approved, e.coach_approved, e.fee, e.payment_status, e.paid_at,
+                  c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
+                  (SELECT pr.id FROM payment_receipts pr
+                    WHERE pr.enrollment_id = e.id ORDER BY pr.id DESC LIMIT 1) AS receipt_id
+           FROM enrollments e
+           JOIN classes c ON c.id = e.class_id
+           JOIN users cu ON cu.id = c.coach_id
+           WHERE e.athlete_id = ? AND NOT ((e.manager_approved = 1 OR e.coach_approved = 1)
+                  AND (e.fee = 0 OR e.payment_status = 'paid'))
+           ORDER BY e.id DESC`,
+        )
+        .bind(user.id)
+        .all(),
+    // همهٔ کلاس‌های باشگاه که ورزشکار در آن‌ها ثبت‌نام نیست (برای ثبت‌نام تازه)
+    () =>
+      db
+        .prepare(`${CLASSES_SELECT} WHERE c.gym_id = ? ORDER BY c.coach_id, c.weekday, c.time`)
+        .bind(user.gym_id)
+        .all(),
+    // مربیان باشگاه و کلاس‌های قابل ثبت‌نامشان
+    () =>
+      db
+        .prepare(
+          `SELECT u.id, u.name,
+                  (SELECT GROUP_CONCAT(cs.sport, '، ') FROM coach_sports cs WHERE cs.user_id = u.id) AS sports
+           FROM users u WHERE u.role = 'coach' AND u.gym_id = ? ORDER BY u.name`,
+        )
+        .bind(user.gym_id)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `${REQUESTS_SELECT}
+           WHERE r.athlete_id = ? AND r.gym_id = ?
+           ORDER BY r.created_at DESC`,
+        )
+        .bind(user.id, user.gym_id)
+        .all(),
+  ]);
+
   const enrolledIds = new Set((allEnrollRows.results || []).map((r) => r.class_id));
 
-  const pendingRows = await db
-    .prepare(
-      `SELECT e.id, e.created_at, e.manager_approved, e.coach_approved, e.fee, e.payment_status, e.paid_at,
-              c.id AS class_id, c.name AS class_name, cu.name AS coach_name,
-              (SELECT pr.id FROM payment_receipts pr
-                WHERE pr.enrollment_id = e.id ORDER BY pr.id DESC LIMIT 1) AS receipt_id
-       FROM enrollments e
-       JOIN classes c ON c.id = e.class_id
-       JOIN users cu ON cu.id = c.coach_id
-       WHERE e.athlete_id = ? AND NOT ((e.manager_approved = 1 OR e.coach_approved = 1)
-              AND (e.fee = 0 OR e.payment_status = 'paid'))
-       ORDER BY e.id DESC`,
-    )
-    .bind(user.id)
-    .all();
+  // برنامه‌های تایپی مربی، سیاست تبادل و درخواست‌های تبادل هم مستقل‌اند
+  const [gymClasses, planRows, swapPolicy, openRows, acceptedRows] = await inWaves([
+    () => attachSchedules(db, gymClassRows.results || []),
+    () =>
+      db
+        .prepare(
+          `SELECT p.kind, p.body, p.updated_at, u.name AS coach_name
+           FROM athlete_plans p LEFT JOIN users u ON u.id = p.coach_id
+           WHERE p.athlete_id = ?`,
+        )
+        .bind(user.id)
+        .all(),
+    () => swapPolicyOf(db, user.gym_id),
+    () =>
+      db
+        .prepare(
+          `${REQUESTS_SELECT}
+           WHERE r.type = 'swap' AND r.gym_id = ? AND r.status = 'peer_pending'
+             AND r.peer_athlete_id IS NULL AND r.athlete_id <> ?
+             AND EXISTS (
+               SELECT 1 FROM enrollments e
+               WHERE e.class_id = r.to_class_id AND e.athlete_id = ?
+                 AND (e.manager_approved = 1 OR e.coach_approved = 1)
+             )
+           ORDER BY r.created_at DESC`,
+        )
+        .bind(user.gym_id, user.id, user.id)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `${REQUESTS_SELECT}
+           WHERE r.type = 'swap' AND r.peer_athlete_id = ? AND r.gym_id = ?
+           ORDER BY r.created_at DESC`,
+        )
+        .bind(user.id, user.gym_id)
+        .all(),
+  ]);
 
-  // همهٔ کلاس‌های باشگاه که ورزشکار در آن‌ها ثبت‌نام نیست (برای ثبت‌نام تازه)
-  const gymClassRows = await db
-    .prepare(`${CLASSES_SELECT} WHERE c.gym_id = ? ORDER BY c.coach_id, c.weekday, c.time`)
-    .bind(user.gym_id)
-    .all();
-  const gymClasses = await attachSchedules(db, gymClassRows.results || []);
   const available = gymClasses
     .filter((c) => !enrolledIds.has(c.id))
     .map((c) => ({
@@ -2186,15 +2290,6 @@ async function athleteOverview(request, db) {
         .map((m) => ({ id: m.id, name: m.name, coach_name: m.coach_name, schedule: scheduleLabel(m) })),
     }));
 
-  // مربیان باشگاه و کلاس‌های قابل ثبت‌نامشان
-  const coachRows = await db
-    .prepare(
-      `SELECT u.id, u.name,
-              (SELECT GROUP_CONCAT(cs.sport, '، ') FROM coach_sports cs WHERE cs.user_id = u.id) AS sports
-       FROM users u WHERE u.role = 'coach' AND u.gym_id = ? ORDER BY u.name`,
-    )
-    .bind(user.gym_id)
-    .all();
   const coaches = (coachRows.results || []).map((c) => ({
     id: c.id,
     name: c.name,
@@ -2202,55 +2297,13 @@ async function athleteOverview(request, db) {
     classes: available.filter((k) => k.coach_id === c.id),
   }));
 
-  const requests = await db
-    .prepare(
-      `${REQUESTS_SELECT}
-       WHERE r.athlete_id = ? AND r.gym_id = ?
-       ORDER BY r.created_at DESC`,
-    )
-    .bind(user.id, user.gym_id)
-    .all();
-
-  // برنامه‌های تایپی مربی برای همین ورزشکار (تمرین و تغذیه، جداگانه)
-  const planRows = await db
-    .prepare(
-      `SELECT p.kind, p.body, p.updated_at, u.name AS coach_name
-       FROM athlete_plans p LEFT JOIN users u ON u.id = p.coach_id
-       WHERE p.athlete_id = ?`,
-    )
-    .bind(user.id)
-    .all();
   const plans = { training: null, nutrition: null };
   for (const row of planRows.results || []) {
     if (!PLAN_KINDS[row.kind]) continue;
     plans[row.kind] = { body: row.body, updatedAt: row.updated_at, coachName: row.coach_name || '' };
   }
 
-  // تبادل جلسه: سیاست باشگاه + درخواست‌های باز خطاب به کلاس‌های او + تبادل‌هایی که خودش پذیرفته
-  const swapPolicy = await swapPolicyOf(db, user.gym_id);
-  const openRows = await db
-    .prepare(
-      `${REQUESTS_SELECT}
-       WHERE r.type = 'swap' AND r.gym_id = ? AND r.status = 'peer_pending'
-         AND r.peer_athlete_id IS NULL AND r.athlete_id <> ?
-         AND EXISTS (
-           SELECT 1 FROM enrollments e
-           WHERE e.class_id = r.to_class_id AND e.athlete_id = ?
-             AND (e.manager_approved = 1 OR e.coach_approved = 1)
-         )
-       ORDER BY r.created_at DESC`,
-    )
-    .bind(user.gym_id, user.id, user.id)
-    .all();
   const incomingSwaps = (openRows.results || []).map((r) => ({ ...r, openToClass: true, canAccept: true }));
-  const acceptedRows = await db
-    .prepare(
-      `${REQUESTS_SELECT}
-       WHERE r.type = 'swap' AND r.peer_athlete_id = ? AND r.gym_id = ?
-       ORDER BY r.created_at DESC`,
-    )
-    .bind(user.id, user.gym_id)
-    .all();
   const incomingSwapHistory = [
     ...incomingSwaps,
     ...(acceptedRows.results || []).filter((r) => !incomingSwaps.some((x) => Number(x.id) === Number(r.id))),
@@ -2769,8 +2822,12 @@ async function createAthleteRequest(request, db) {
 
 // جلسه‌های کلاس‌های مقصد که در یک درخواست تبادل فعال رزرو شده‌اند: کلید «classId|date»
 async function lockedTargetSessions(db) {
+  return lockedTargetFrom(await activeRequestRows(db));
+}
+
+function lockedTargetFrom(rows) {
   const set = new Set();
-  for (const row of await activeRequestRows(db)) {
+  for (const row of rows || []) {
     if (row.type !== 'swap' || !row.to_class_id) continue;
     for (const pair of requestPairs(row)) {
       if (pair.to) set.add(`${row.to_class_id}|${pair.to}`);
@@ -2781,15 +2838,27 @@ async function lockedTargetSessions(db) {
 
 // درخواست‌های باز کلاس‌های یک مربی + این که بیننده می‌تواند کدام را قبول کند
 async function openSwapRequests(db, viewer, coachId, gymId) {
-  const rows = await db
-    .prepare(
-      `${REQUESTS_SELECT}
-       WHERE r.type = 'swap' AND r.gym_id = ? AND fc.coach_id = ?
-         AND r.status IN ('peer_pending', 'coach_pending')
-       ORDER BY r.created_at DESC`,
-    )
-    .bind(gymId, coachId)
-    .all();
+  // دو کوئری مستقل با هم می‌روند
+  const [rows, mine] = await inWaves([
+    () =>
+      db
+        .prepare(
+          `${REQUESTS_SELECT}
+           WHERE r.type = 'swap' AND r.gym_id = ? AND fc.coach_id = ?
+             AND r.status IN ('peer_pending', 'coach_pending')
+           ORDER BY r.created_at DESC`,
+        )
+        .bind(gymId, coachId)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `SELECT class_id FROM enrollments
+           WHERE athlete_id = ? AND (manager_approved = 1 OR coach_approved = 1)`,
+        )
+        .bind(viewer.id)
+        .all(),
+  ]);
   const list = (rows.results || []).map((r) => ({
     ...r,
     isMine: Number(r.athlete_id) === Number(viewer.id),
@@ -2797,13 +2866,6 @@ async function openSwapRequests(db, viewer, coachId, gymId) {
   if (!list.length) return list;
 
   const enrolled = new Set();
-  const mine = await db
-    .prepare(
-      `SELECT class_id FROM enrollments
-       WHERE athlete_id = ? AND (manager_approved = 1 OR coach_approved = 1)`,
-    )
-    .bind(viewer.id)
-    .all();
   for (const row of mine.results || []) enrolled.add(Number(row.class_id));
 
   for (const r of list) {
@@ -2815,9 +2877,14 @@ async function openSwapRequests(db, viewer, coachId, gymId) {
 
 async function athleteSwapBoard(request, db, url) {
   const user = await requireUser(request, db, 'athlete');
-  const policy = await swapPolicyOf(db, user.gym_id);
-  const myClasses = await athleteClasses(db, user.id);
-  const myLocks = await lockedSessionsOf(db, user.id);
+  // سیاست باشگاه، کلاس‌های ورزشکار و ردیف درخواست‌های فعال با هم خوانده می‌شوند؛
+  // قفل جلسات هم از همان ردیف‌ها حساب می‌شود تا دوباره خوانده نشوند
+  const [policy, myClasses, activeRows] = await inWaves([
+    () => swapPolicyOf(db, user.gym_id),
+    () => athleteClasses(db, user.id),
+    () => activeRequestRows(db),
+  ]);
+  const myLocks = lockedSessionsFrom(activeRows, user.id);
 
   const sources = myClasses.map((c) => ({
     id: c.id,
@@ -2852,7 +2919,7 @@ async function athleteSwapBoard(request, db, url) {
       )
       .bind(user.gym_id, source.coach_id, source.sport, source.id, user.id)
       .all();
-    const lockedTo = await lockedTargetSessions(db);
+    const lockedTo = lockedTargetFrom(activeRows);
     targets = (await attachSchedules(db, rows.results || [])).map((c) => ({
       id: c.id,
       name: c.name,

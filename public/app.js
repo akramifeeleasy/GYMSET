@@ -392,7 +392,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۱۵';
+const APP_VERSION = '۱.۱۶';
 
 function shell(content) {
   const u = state.me.user;
@@ -502,8 +502,16 @@ function bindShell() {
 
 /* اعلان‌های درون‌برنامه‌ای: شمارندهٔ خوانده‌نشده‌ها روی زنگ بالای صفحه */
 let bellTimer = null;
+// زنگ اعلان هر دو دقیقه و فقط وقتی تب دیده می‌شود؛ هر درخواست کمتر،
+// هم باتری و ترافیک کمتری می‌خواهد و هم نمونهٔ سرور را بیدار نگه نمی‌دارد
+const BELL_INTERVAL = 120000;
+
 async function refreshBell() {
   clearTimeout(bellTimer);
+  if (!state.me || document.hidden) {
+    bellTimer = setTimeout(refreshBell, BELL_INTERVAL);
+    return;
+  }
   try {
     const d = await API('/notifications');
     const dot = $('#bellDot');
@@ -514,8 +522,13 @@ async function refreshBell() {
   } catch {
     /* اعلان نباید بقیهٔ صفحه را متوقف کند */
   }
-  bellTimer = setTimeout(refreshBell, 45000);
+  bellTimer = setTimeout(refreshBell, BELL_INTERVAL);
 }
+
+// برگشت به تب: همان لحظه یک‌بار تازه‌سازی (بدون منتظر ماندن تا پایان بازه)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.me) refreshBell();
+});
 
 /* ---------------- auth screen ---------------- */
 
