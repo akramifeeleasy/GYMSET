@@ -1,9 +1,10 @@
-// سرویس‌ورکر جیم‌ست — کش پوستهٔ اپ برای باز شدن بدون اینترنت.
+// سرویس‌ورکر جیم‌ست — «کش اول» برای پوستهٔ اپ: صفحه آنی باز می‌شود و
+// نسخهٔ تازه در پس‌زمینه گرفته و برای باز شدن بعدی جایگزین می‌شود.
 // درخواست‌های /api همیشه از شبکه می‌روند و کش نمی‌شوند.
-const VERSION = 'gymset-v1.16';
+const VERSION = 'gymset-v1.17';
+const JS_END = '/*gymset-end*/';
 const SHELL = [
   '/',
-  '/index.html',
   '/styles.css',
   '/app.js',
   '/manifest.webmanifest',
@@ -12,13 +13,50 @@ const SHELL = [
   '/icons/apple-touch-icon.png',
 ];
 
+// پاسخ‌های ناقص (وقتی شبکه وسط دانلود می‌بُرد) هرگز کش نمی‌شوند؛
+// وگرنه اپ با app.js نصفه برای همیشه روی «در حال بارگذاری…» می‌ماند.
+async function putIfComplete(cache, key, res) {
+  if (!res || !res.ok || res.type !== 'basic') return;
+
+  const url = typeof key === 'string' ? key : key.url || String(key);
+  if (!/\.js(\?|$)/.test(url) && url !== '/app.js') {
+    cache.put(key, res.clone()).catch(() => {});
+    return;
+  }
+
+  try {
+    const text = (await res.clone().text()).trimEnd();
+    if (!text.endsWith(JS_END)) return;
+  } catch {
+    return;
+  }
+  cache.put(key, res.clone()).catch(() => {});
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(VERSION)
-      .then((cache) => cache.addAll(SHELL))
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting()),
+    (async () => {
+      // کش قبلی با همین نام پاک می‌شود تا هیچ نسخهٔ نصفه‌کاره‌ای باقی نماند.
+      await caches.delete(VERSION);
+      const cache = await caches.open(VERSION);
+      // هر فایل جدا و با محدودیت زمانی گرفته می‌شود تا یک درخواستِ گیرکرده
+      // نصب سرویس‌ورکر را برای همیشه معلق نگه ندارد.
+      await Promise.all(
+        SHELL.map(async (url) => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 8000);
+          try {
+            const res = await fetch(url, { signal: ctrl.signal, cache: 'reload' });
+            await putIfComplete(cache, url, res);
+          } catch {
+            // فایل در دسترس نبود؛ از شبکه در اولین استفاده گرفته می‌شود.
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+      );
+      await self.skipWaiting();
+    })(),
   );
 });
 
@@ -38,28 +76,39 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/cdn-cgi/')) return;
 
-  // شبکه اول، کش پشتیبان (تا بعد از هر دیپلوی نسخهٔ تازه دیده شود)
-  event.respondWith(
-    fetch(request)
+  const isNavigation = request.mode === 'navigate';
+  const key = isNavigation ? '/' : request;
+
+  let background = null;
+  const result = (async () => {
+    const cache = await caches.open(VERSION);
+    const cached = await cache.match(key);
+
+    // no-store تا پاسخ ۳۰۴ میان‌راهی هیچ‌وقت به‌جای صفحه به مرورگر برنگردد
+    const network = fetch(request, { cache: 'no-store' })
       .then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(VERSION).then((cache) => cache.put(request, copy)).catch(() => {});
-        }
+        putIfComplete(cache, key, res);
         return res;
       })
-      .catch(async () => {
-        const cached = await caches.match(request);
-        if (cached) return cached;
-        if (request.mode === 'navigate') {
-          const shell = await caches.match('/index.html');
-          if (shell) return shell;
-        }
-        return new Response('آفلاین هستید و این بخش هنوز ذخیره نشده است.', {
-          status: 503,
-          headers: { 'content-type': 'text/plain; charset=utf-8' },
-        });
-      }),
-  );
+      .catch(() => null);
+    background = network;
+
+    if (cached) return cached;
+
+    const res = await network;
+    if (res) return res;
+    if (isNavigation) {
+      const shell = await cache.match('/');
+      if (shell) return shell;
+    }
+    return new Response('آفلاین هستید و این بخش هنوز ذخیره نشده است.', {
+      status: 503,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    });
+  })();
+
+  event.respondWith(result);
+  event.waitUntil(result.then(() => background).catch(() => {}));
 });

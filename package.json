@@ -1,20 +1,22 @@
 {
   "name": "gymset",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "private": true,
   "type": "module",
   "description": "جیم‌ست — اپلیکیشن مدیریت باشگاه با سرور و دیتابیس مشترک",
   "scripts": {
-    "dev": "wrangler dev --port 8787",
+    "build:app": "node scripts/build-app.mjs",
+    "dev": "npm run build:app && wrangler dev --port 8787",
     "start": "wrangler dev --port 8787",
     "test": "node scripts/test-flow.mjs",
     "test:swap": "node scripts/test-swap.mjs",
-    "deploy:app": "wrangler deploy",
+    "deploy:app": "npm run build:app && wrangler deploy",
     "deploy:landing": "wrangler deploy -c landing/wrangler.jsonc",
     "seed:swap": "node scripts/seed-demo-swap.mjs",
     "db:local": "wrangler d1 execute gymset-db --local --command \"SELECT id, name, role, phone FROM users\""
   },
   "devDependencies": {
+    "esbuild": "^0.24.0",
     "wrangler": "^4.42.0"
   }
 }
