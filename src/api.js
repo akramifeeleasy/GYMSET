@@ -360,11 +360,52 @@ function sessionPlan(startAt, schedules, sessions, endDate = '') {
 /* schema + demo data                                                  */
 /* ------------------------------------------------------------------ */
 
+// نسخهٔ ساختار داده: هر بار که SCHEMA یا مایگریشن‌ها عوض شود یکی بالا می‌رود.
+// با این نشانه، cold start فقط یک خواندن سبک انجام می‌دهد نه ۲۱ دستور CREATE و ۵ مایگریشن.
+const SCHEMA_VERSION = '1';
+const MAINTENANCE_MINUTES = 5; // فاصلهٔ مجاز بین دو بار منقضی‌کردن درخواست‌های قدیمی
+
 let ready = null;
+let maintenance = null;
+
+async function schemaVersionOf(db) {
+  try {
+    const row = await db.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").first();
+    return row?.value ?? null;
+  } catch {
+    return null; // جدول app_meta هنوز ساخته نشده (دیتابیس تازه)
+  }
+}
+
+// منقضی‌کردن درخواست‌های معلقی که جلسه‌شان گذشته است، حداکثر یک بار در هر چند دقیقه
+async function runMaintenance(db) {
+  if (maintenance) return maintenance;
+  maintenance = (async () => {
+    try {
+      const row = await db.prepare("SELECT value FROM app_meta WHERE key = 'maintenance_at'").first();
+      const last = Number(row?.value ?? 0);
+      if (Date.now() - last < MAINTENANCE_MINUTES * 60 * 1000) return;
+      await db
+        .prepare(
+          "INSERT INTO app_meta (key, value) VALUES ('maintenance_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(String(Date.now()))
+        .run();
+      await expireStaleRequests(db);
+    } catch (err) {
+      maintenance = null;
+      console.error('maintenance error:', err);
+    }
+  })();
+  return maintenance;
+}
 
 function ensureDb(db) {
   if (!ready) {
-    ready = init(db).catch((err) => {
+    ready = (async () => {
+      if ((await schemaVersionOf(db)) !== SCHEMA_VERSION) await init(db);
+      await runMaintenance(db);
+    })().catch((err) => {
       ready = null;
       throw err;
     });
@@ -465,7 +506,8 @@ async function migrateEnrollments(db) {
 }
 
 async function init(db) {
-  for (const sql of SCHEMA) await db.prepare(sql).run();
+  // همهٔ دستورهای ساخت جدول در یک batch می‌روند: یک رفت‌وبرگشت به D1 به‌جای ۲۱ تا
+  await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
   await migrateRequests(db);
   await migrateClasses(db);
   await migrateSchedules(db);
@@ -477,8 +519,14 @@ async function init(db) {
   if (!seeded && (!row || Number(row.n) === 0)) await seed(db);
   await migrateTitles(db);
   await backfillSchedules(db);
-  // درخواست‌های معلقی که جلسه‌شان گذشته است منقضی می‌شوند تا جلسه قفل نماند
-  await expireStaleRequests(db);
+  // نشانهٔ این که ساختار روی این دیتابیس کامل اعمال شده است؛ از این به بعد cold start
+  // دیگر این تابع را اجرا نمی‌کند (منقضی‌کردن درخواست‌ها در runMaintenance است)
+  await db
+    .prepare(
+      "INSERT INTO app_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(SCHEMA_VERSION)
+    .run();
 }
 
 async function seed(db) {
