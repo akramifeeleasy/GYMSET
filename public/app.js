@@ -88,7 +88,7 @@ const app=document.getElementById("app"),toastEl=document.getElementById("toast"
       <input id="loginPass" type="password" inputmode="numeric" maxlength="4" placeholder="••••" required>
     </div>
     <button class="btn" type="submit">ورود به حساب</button>
-    <button class="linkbtn" type="button" id="forgotBtn">رمز را فراموش کرده‌ام؟</button>
+    <button class="linkbtn" type="button" id="forgotBtn">رمز را فراموش کرده‌ام</button>
   </form>`}function bindLogin(){const e=$("#loginForm"),t=$("#forgotBtn");t&&(t.onclick=()=>{state.forgot={step:"phone",phone:enDigits($("#loginPhone").value)},renderAuth()}),e.onsubmit=async s=>{s.preventDefault();const n=e.querySelector("button[type=submit]");n.disabled=!0;try{const a=await API("/auth/login",{method:"POST",body:{phone:enDigits($("#loginPhone").value),password:enDigits($("#loginPass").value)}});state.me=a,toast("خوش آمدید "+a.user.name),consumePayResult(),consumeDeepLink()||await renderDashboard()}catch(a){toast(a.message,"err"),n.disabled=!1}}}function forgotForm(){const e=state.forgot;return e.step==="phone"?`
   <form class="form" id="forgotForm">
     <div class="forgot-head">
@@ -369,7 +369,7 @@ ${t}`}function shareRequest(e,t){const s=shareCache.get(Number(e))||"";if(!s)ret
              ${e.pendingEnrollments.map(n=>pendingEnrollmentRow(n,"manager")).join("")}
            </section>`:""}
 
-    <div class="hint">برای دیدن جزئیات هر بخش روی کاشی آن بزنید.</div>
+    <div class="hint">برای دیدن جزئیات هر بخش روی آن کلیک کنید.</div>
   `),bindShell(),bindEnrollmentApprovals(app,"manager",renderManager);const s=$("#dismissWelcome");s&&(s.onclick=()=>{state.justRegisteredManager=!1,renderManager()})}async function renderCoach(){const e=await API("/coach/overview"),t=e.requests.filter(a=>a.status==="pending"||a.status==="coach_pending").length;if(state.sub==="coach-athletes"){app.innerHTML=shell(`
       ${subHead("ورزشکاران من",`${e.athletes.length} ورزشکار در کلاس‌های شما`)}
       <section class="panel">

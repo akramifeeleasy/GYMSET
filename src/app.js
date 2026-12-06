@@ -654,7 +654,7 @@ function loginForm() {
       <input id="loginPass" type="password" inputmode="numeric" maxlength="4" placeholder="••••" required>
     </div>
     <button class="btn" type="submit">ورود به حساب</button>
-    <button class="linkbtn" type="button" id="forgotBtn">رمز را فراموش کرده‌ام؟</button>
+    <button class="linkbtn" type="button" id="forgotBtn">رمز را فراموش کرده‌ام</button>
   </form>`;
 }
 
@@ -1884,7 +1884,7 @@ async function renderManager() {
         : ''
     }
 
-    <div class="hint">برای دیدن جزئیات هر بخش روی کاشی آن بزنید.</div>
+    <div class="hint">برای دیدن جزئیات هر بخش روی آن کلیک کنید.</div>
   `);
   bindShell();
   bindEnrollmentApprovals(app, 'manager', renderManager);
