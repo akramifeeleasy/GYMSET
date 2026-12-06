@@ -35,13 +35,15 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module">
-    // بارگذاری اپ با تلاش دوباره: در شبکهٔ ناپایدار پاسخ app.js ممکن است نصفه برسد؛
-    // در آن حالت کش پاک می‌شود و همان فایل دوباره از شبکه گرفته می‌شود.
+    // بارگذاری اپ با تلاش دوباره: در شبکهٔ ناپایدار پاسخ app.js ممکن است نصفه برسد
+    // یا هیچ‌وقت نیاید؛ هر تلاش سقف زمانی دارد تا صفحه بی‌نهایت منتظر نماند.
     (async function () {
       const tries = ['/app.js', '/app.js?retry=1', '/app.js?retry=2'];
+      const withTimeout = (p, ms) =>
+        Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
       for (let i = 0; i < tries.length; i++) {
         try {
-          await import(tries[i]);
+          await withTimeout(import(tries[i]), 12000);
           return;
         } catch (e) {
           try {
@@ -50,7 +52,7 @@
               await Promise.all(keys.map((k) => caches.delete(k)));
             }
           } catch (_) {}
-          if (i < tries.length - 1) await new Promise((r) => setTimeout(r, 500));
+          if (i < tries.length - 1) await new Promise((r) => setTimeout(r, 700));
         }
       }
       if (new URL(location.href).searchParams.has('reload')) {
@@ -71,13 +73,15 @@
       });
     }
 
-    // نجات خودکار: اگر اپ تا ۱۵ ثانیه بالا نیاید (مثلاً app.js ناقص در کش مانده باشد)،
-    // کش و سرویس‌ورکر یک بار پاک می‌شوند و صفحه از نو باز می‌شود.
+    // نجات خودکار: اگر اپ تا ۱۲ ثانیه بالا نیاید (مثلاً app.js ناقص در کش مانده باشد)،
+    // کش و سرویس‌ورکر پاک می‌شوند و صفحه از نو باز می‌شود. این کار تا سه بار در هر نشست
+    // تکرار می‌شود؛ قبلاً یک‌بار بود و بعد از آن صفحه برای همیشه روی «در حال بارگذاری…» می‌ماند.
     setTimeout(function () {
       if (!document.querySelector('#app .boot')) return;
       try {
-        if (sessionStorage.getItem('gymset-selfheal')) return;
-        sessionStorage.setItem('gymset-selfheal', '1');
+        var healed = Number(sessionStorage.getItem('gymset-selfheal') || 0);
+        if (healed >= 3) return;
+        sessionStorage.setItem('gymset-selfheal', String(healed + 1));
       } catch (e) {
         return;
       }
@@ -107,7 +111,7 @@
         })
         .then(done)
         .catch(done);
-    }, 15000);
+    }, 12000);
   </script>
 </body>
 </html>

@@ -392,7 +392,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۱۸';
+const APP_VERSION = '۱.۱۹';
 
 function shell(content) {
   const u = state.me.user;
@@ -3585,6 +3585,9 @@ function consumeDeepLink() {
 }
 
 (async function boot() {
+  // اگر لودر صفحه به‌خاطر شبکهٔ کند دوباره app.js را آورد، بوت دوباره اجرا نشود.
+  if (window.__gymsetBooted) return;
+  window.__gymsetBooted = true;
   state.deepLink = readDeepLink();
   state.payResult = readPayResult();
   try {

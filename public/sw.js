@@ -1,7 +1,7 @@
 // سرویس‌ورکر جیم‌ست — «کش اول» برای پوستهٔ اپ: صفحه آنی باز می‌شود و
 // نسخهٔ تازه در پس‌زمینه گرفته و برای باز شدن بعدی جایگزین می‌شود.
 // درخواست‌های /api همیشه از شبکه می‌روند و کش نمی‌شوند.
-const VERSION = 'gymset-v1.18';
+const VERSION = 'gymset-v1.19';
 const JS_END = '/*gymset-end*/';
 // فقط سه فایل حیاتی پیش‌کش می‌شوند؛ درخواست موازی زیاد روی پروکسی/شبکهٔ ضعیف
 // خودش باعث گیرکردن می‌شود. بقیهٔ فایل‌ها در اولین استفاده کش می‌شوند.
@@ -50,7 +50,7 @@ self.addEventListener('install', (event) => {
       for (const url of SHELL) {
         if (await cachedIsComplete(cache, url)) continue;
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 8000);
+        const timer = setTimeout(() => ctrl.abort(), 28000);
         try {
           const res = await fetch(url, { signal: ctrl.signal, cache: 'reload' });
           await putIfComplete(cache, url, res);
@@ -87,11 +87,54 @@ self.addEventListener('fetch', (event) => {
 
   const isNavigation = request.mode === 'navigate';
   const key = isNavigation ? '/' : request;
+  const isJs = url.pathname.endsWith('.js') || url.pathname === '/app.js';
+
+  // JS باید کامل باشد: شبکهٔ ضعیف پاسخ را نصفه تحویل می‌دهد و اگر همان نصفه به
+  // مرورگر برسد، اپ برای همیشه روی «در حال بارگذاری…» می‌ماند. پس بدنه کامل خوانده
+  // و نشانهٔ پایان بررسی می‌شود؛ در صورت ناقص‌بودن، همان‌جا دوباره تلاش می‌شود.
+  async function completeJs(times) {
+    for (let i = 0; i < times; i++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 28000);
+      try {
+        const res = await fetch(request, { signal: ctrl.signal, cache: 'no-store' });
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (new TextDecoder().decode(buf).trimEnd().endsWith(JS_END)) {
+            const headers = new Headers(res.headers);
+            headers.delete('content-encoding');
+            headers.delete('content-length');
+            return new Response(buf, { status: res.status, statusText: res.statusText, headers });
+          }
+        }
+      } catch {
+        // تلاش بعدی
+      } finally {
+        clearTimeout(timer);
+      }
+      if (i + 1 < times) await new Promise((r) => setTimeout(r, 300));
+    }
+    return null;
+  }
 
   let background = null;
   const result = (async () => {
     const cache = await caches.open(VERSION);
     const cached = await cache.match(key);
+    if (cached && (!isJs || (await cachedIsComplete(cache, key)))) return cached;
+
+    if (isJs) {
+      const full = await completeJs(1);
+      if (full) {
+        cache.put(key, full.clone()).catch(() => {});
+        return full;
+      }
+      // عمداً خطا: لودر صفحه با دیدن آن کش را پاک می‌کند و نسخهٔ تازه را می‌گیرد.
+      return new Response('/* نسخهٔ کامل app.js دریافت نشد */', {
+        status: 503,
+        headers: { 'content-type': 'text/javascript; charset=utf-8' },
+      });
+    }
 
     // no-store تا پاسخ ۳۰۴ میان‌راهی هیچ‌وقت به‌جای صفحه به مرورگر برنگردد
     const network = fetch(request, { cache: 'no-store' })
@@ -101,8 +144,6 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => null);
     background = network;
-
-    if (cached) return cached;
 
     const res = await network;
     if (res) return res;
