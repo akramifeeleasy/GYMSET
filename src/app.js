@@ -2124,7 +2124,7 @@ async function renderCoach() {
         : ''
     }
 
-    <div class="hint">برای دیدن کلاس‌ها، ورزشکاران و درخواست‌ها روی کاشی هر بخش بزنید.</div>
+    <div class="hint">برای دیدن کلاس‌ها، ورزشکاران و درخواست‌ها روی هر بخش کلیک کنید.</div>
   `);
   bindShell();
   bindEnrollmentApprovals(app, 'coach', renderCoach);

@@ -499,7 +499,7 @@ ${t}`}function shareRequest(e,t){const s=shareCache.get(Number(e))||"";if(!s)ret
              ${e.pendingEnrollments.map(a=>pendingEnrollmentRow(a,"coach")).join("")}
            </section>`:""}
 
-    <div class="hint">برای دیدن کلاس‌ها، ورزشکاران و درخواست‌ها روی کاشی هر بخش بزنید.</div>
+    <div class="hint">برای دیدن کلاس‌ها، ورزشکاران و درخواست‌ها روی هر بخش کلیک کنید.</div>
   `),bindShell(),bindEnrollmentApprovals(app,"coach",renderCoach);const n=$("#dismissWelcome");n&&(n.onclick=()=>{state.justRegisteredCoach=!1,renderCoach()})}function bindPlanForm(e,t){const s=$("#planForm"),n=$("#planBody"),a=$("#planBack");a&&(a.onclick=()=>goBack()),s&&(s.onsubmit=async o=>{o.preventDefault();const i=$("#planSave");i.disabled=!0,i.textContent="در حال ذخیره…";try{const r=await API(`/coach/athletes/${e.id}/plans/${t}`,{method:"PUT",body:{body:n.value}});toast(r.cleared?"برنامه پاک شد":"برنامه ذخیره شد"),state.sub="coach-athletes",history.replaceState(navSnapshot(),""),await renderDashboard()}catch(r){toast(r.message||"ذخیره نشد","bad"),i.disabled=!1,i.textContent=`ذخیرهٔ ${t==="nutrition"?"برنامهٔ تغذیه":"برنامهٔ تمرین"}`}})}function bindClassForm(e){const t=$("#classForm"),s=$("#clsSlots"),n=$("#clsName"),a=$("#clsSport"),o=[{weekday:0,time:"",end_time:""}],i=()=>{s.innerHTML=o.map((c,d)=>`
       <div class="slot-row">
         <select data-slot-day="${d}" aria-label="روز هفته">
