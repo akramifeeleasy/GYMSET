@@ -260,7 +260,7 @@ function tile(icon, value, label, target) {
   const attr = target.goto ? `data-goto="${target.goto}"` : `data-scroll="${target.scroll}"`;
   return `<button type="button" class="stat" ${attr}>
     <span class="ic">${icon}</span>
-    <div><b>${value}</b><small>${label}</small></div>
+    <div><b>${value}</b>${label ? `<small>${label}</small>` : ''}</div>
     <span class="chev">‹</span>
   </button>`;
 }
@@ -2014,9 +2014,9 @@ async function renderManager() {
       ${tile('🗓', d.counts.classes, 'کلاس', { goto: 'mgr-classes' })}
       ${tile('🏷', d.counts.sports, 'رشتهٔ ورزشی', { goto: 'mgr-sports' })}
       ${tile('⏱', d.today.length, 'کلاس امروز', { goto: 'mgr-today' })}
-      ${tile('💰', faNum(Number(d.counts.collected || 0).toLocaleString('en-US')), 'تومان شهریه واریزشده', { goto: 'mgr-finance' })}
       ${tile('📩', d.counts.pending, 'درخواست در انتظار', { goto: 'mgr-requests' })}
-      ${tile('🔁', 'تبادل', 'سیاست تبادل جلسه', { goto: 'mgr-swap-policy' })}
+      ${tile('💰', 'مالی', '', { goto: 'mgr-finance' })}
+      ${tile('🔁', 'تبادل', '', { goto: 'mgr-swap-policy' })}
     </section>
 
     ${
