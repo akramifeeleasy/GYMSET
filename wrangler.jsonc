@@ -5,7 +5,10 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // ناوبری مرورگر به /api/* (مثل باز کردن تصویر رسید یا صفحهٔ درگاه) باید به
+    // ورکر برسد؛ وگرنه فالبک SPA همان index.html را برمی‌گرداند.
+    "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
     {

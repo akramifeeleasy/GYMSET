@@ -496,8 +496,39 @@ function bindShell() {
   if (bell) bell.onclick = () => goTo({ sub: 'notifications' });
   refreshBell();
   bindNav(app);
+  bindReceiptViewer();
   // صفحهٔ فعلی در تاریخچه ثبت می‌شود تا مبدأ گام‌های بعدی درست باشد
   history.replaceState(navSnapshot(), '');
+}
+
+// باز کردن تصویر رسید واریز: فایل با نشست کاربر گرفته و در پنجرهٔ تازه نشان داده می‌شود.
+// لینک مستقیم در نصب PWA و برای درخواست‌های ناوبری، به‌جای تصویر صفحهٔ اپ را برمی‌گرداند.
+function bindReceiptViewer() {
+  if (bindReceiptViewer.done) return;
+  bindReceiptViewer.done = true;
+  document.addEventListener('click', async (e) => {
+    const link = e.target.closest('[data-receipt-open]');
+    if (!link) return;
+    e.preventDefault();
+    const id = link.dataset.receiptOpen;
+    try {
+      const res = await fetch(`/api/payments/receipts/${encodeURIComponent(id)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error('رسید باز نشد؛ دوباره تلاش کنید');
+      const url = URL.createObjectURL(await res.blob());
+      const win = window.open(url, '_blank');
+      if (!win) {
+        // پنجرهٔ تازه باز نشد (PWA)؛ همان تب تصویر را نشان می‌دهد
+        window.location.href = url;
+        return;
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  });
 }
 
 /* اعلان‌های درون‌برنامه‌ای: شمارندهٔ خوانده‌نشده‌ها روی زنگ بالای صفحه */
@@ -1581,7 +1612,7 @@ function pendingEnrollmentRow(e, role) {
       <span class="sub">${completeLine}</span>
     </div>
     <div class="row-side">
-      ${e.receipt_id ? `<a class="btn ghost small" href="/api/payments/receipts/${e.receipt_id}" target="_blank" rel="noopener">مشاهدهٔ رسید</a>` : ''}
+      ${e.receipt_id ? `<a class="btn ghost small" href="/api/payments/receipts/${e.receipt_id}" target="_blank" rel="noopener" data-receipt-open="${e.receipt_id}">مشاهدهٔ رسید</a>` : ''}
       <button class="btn ok small" type="button" data-approve-enroll="${e.id}">تأیید ثبت‌نام</button>
     </div>
   </div>`;
