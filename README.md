@@ -370,6 +370,26 @@ bun scripts/seed-demo-swap.mjs   # دو کلاس هم‌رشته + دو ورزش
 | POST | `/api/auth/verify-code` | تأیید کد با `phone` و `code`؛ خروجی `resetToken` |
 | POST | `/api/auth/reset-password` | ثبت رمز جدید با `resetToken` و `password` |
 
+## زیرساخت آمادهٔ پیامک «ثبت‌نام» (غیرفعال — در اپ وصل نشده)
+
+فایل `src/sms.js` همان فلو کد ۴ رقمی فراموشی رمز را برای **ثبت‌نام** آماده دارد، ولی عمداً از هیچ‌جای اپ
+`import` نمی‌شود: هیچ مسیر API، دکمه یا جدولی به آن وصل نیست، پس رفتار و ظاهر برنامه کاملاً همان قبل است
+و در دیتابیس هم هیچ تغییری ایجاد نمی‌شود.
+
+- `smsSettings(env)` / `sendVerificationSms(...)`: همان متد `verify/lookup` کاوه‌نگار با
+  `KAVENEGAR_API_KEY` و `KAVENEGAR_TEMPLATE` (همان کلیدهای فراموشی رمز).
+- `issueSignupCode(db, env, phone)` و `verifySignupCode(db, env, phone, code)`: ساخت/ارسال و بررسی
+  کد با اعتبار ۵ دقیقه، حداکثر ۵ تلاش، فاصلهٔ ۶۰ ثانیه بین دو ارسال و باطل‌شدن کد قبلی؛ کد فقط
+  هش‌شده (SHA-256 با شماره به‌عنوان نمک) ذخیره می‌شود.
+- `SIGNUP_CODE_SCHEMA` / `ensureSignupTable(db)`: ساخت جدول `signup_codes` در اولین استفاده؛
+  در `init()` فعلی هیچ دستوری برای این جدول اجرا نمی‌شود.
+- `signupVerificationEnabled(env)`: فقط وقتی `true` است که هم کلید پیامک تنظیم شده باشد و هم
+  `SIGNUP_SMS_VERIFY=1` روی Worker ست شده باشد. با خاموش‌بودن پرچم، `verifySignupCode` بدون هیچ
+  بررسی‌ای `{ ok: true, skipped: true }` برمی‌گرداند تا اتصال بعدی هم رفتار فعلی را عوض نکند.
+- **برای وصل کردن بعدی:** افزودن `SIGNUP_CODE_SCHEMA` به `init`، یک مسیر ارسال کد، و یک خط
+  `await verifySignupCode(...)` در `registerManager`/`registerCoach`/`registerAthlete`. مراحل دقیق
+  بالای خودِ فایل `src/sms.js` نوشته شده است.
+
 ## آنچه در محدوده نبود
 
 اپ بومی اندروید/iOS و APK، نقش‌های بیشتر، درگاه پرداخت واقعی فعال (زرین‌پال پیاده شده ولی به
