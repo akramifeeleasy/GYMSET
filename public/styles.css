@@ -1049,3 +1049,14 @@ select[multiple] option { padding: 7px 8px; border-radius: 8px; }
   line-height: 1.9;
 }
 .fee-line b { color: var(--accent); }
+
+/* گزارش مالی مدیر */
+.finance-total {
+  margin: 6px 0 8px;
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--accent);
+  line-height: 1.4;
+}
+.stat.passive { cursor: default; }
+.stat.passive:hover { border-color: var(--border); transform: none; }

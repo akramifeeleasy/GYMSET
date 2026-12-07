@@ -1689,9 +1689,11 @@ async function managerOverview(request, db) {
              (SELECT COUNT(*) FROM users WHERE role = 'coach' AND gym_id = ?) AS coaches,
              (SELECT COUNT(*) FROM classes WHERE gym_id = ?) AS classes,
              (SELECT COUNT(*) FROM gym_sports WHERE gym_id = ?) AS sports,
-             (SELECT COUNT(*) FROM requests WHERE gym_id = ? AND status IN ('pending', 'coach_pending')) AS pending`,
+             (SELECT COUNT(*) FROM requests WHERE gym_id = ? AND status IN ('pending', 'coach_pending')) AS pending,
+             (SELECT COALESCE(SUM(e.fee), 0) FROM enrollments e JOIN classes c ON c.id = e.class_id
+               WHERE c.gym_id = ? AND e.payment_status = 'paid') AS collected`,
         )
-        .bind(gymId, gymId, gymId, gymId, gymId)
+        .bind(gymId, gymId, gymId, gymId, gymId, gymId)
         .first(),
     () =>
       db
@@ -1786,6 +1788,7 @@ async function managerOverview(request, db) {
     classes: Number(counters?.classes || 0),
     sports: Number(counters?.sports || 0),
     pending: Number(counters?.pending || 0),
+    collected: Number(counters?.collected || 0),
   };
 
   return json({
@@ -1798,6 +1801,130 @@ async function managerOverview(request, db) {
     pendingEnrollments: pendingEnrollments.results || [],
     classes: classList,
     todayWeekday: weekday,
+  });
+}
+
+// گزارش مالی باشگاه: شهریه‌های واریزشده (پرداخت آنلاین + رسید تأییدشده)
+// جمع کل، این ماه، رسیدهای در انتظار تأیید، تفکیک هر کلاس و آخرین واریزی‌ها
+async function managerFinance(request, db) {
+  const user = await requireUser(request, db, 'manager');
+  const gymId = user.gym_id;
+  // ماه جاری به وقت تهران (YYYY-MM)؛ paid_at به وقت UTC ذخیره می‌شود
+  const month = String(tehranDate() || '').slice(0, 7);
+  const paidMonth = "substr(datetime(e.paid_at, '+3 hours', '+30 minutes'), 1, 7)";
+
+  const [summaryRow, receipts, unpaid, classes, recent, months] = await inWaves([
+    () =>
+      db
+        .prepare(
+          `SELECT COUNT(*) AS cnt, COALESCE(SUM(e.fee), 0) AS total,
+                  COALESCE(SUM(CASE WHEN ${paidMonth} = ? THEN e.fee ELSE 0 END), 0) AS month_total,
+                  COALESCE(SUM(CASE WHEN ${paidMonth} = ? THEN 1 ELSE 0 END), 0) AS month_count
+           FROM enrollments e JOIN classes c ON c.id = e.class_id
+           WHERE c.gym_id = ? AND e.payment_status = 'paid'`,
+        )
+        .bind(month, month, gymId)
+        .first(),
+    // رسیدهای واریزی که هنوز تأیید نشده‌اند
+    () =>
+      db
+        .prepare(
+          `SELECT COUNT(*) AS cnt, COALESCE(SUM(e.fee), 0) AS total
+           FROM enrollments e JOIN classes c ON c.id = e.class_id
+           WHERE c.gym_id = ? AND e.payment_status = 'receipt'`,
+        )
+        .bind(gymId)
+        .first(),
+    // تأییدشده ولی پرداخت‌نشده (طلب باشگاه)
+    () =>
+      db
+        .prepare(
+          `SELECT COUNT(*) AS cnt, COALESCE(SUM(e.fee), 0) AS total
+           FROM enrollments e JOIN classes c ON c.id = e.class_id
+           WHERE c.gym_id = ? AND e.fee > 0 AND e.payment_status = 'unpaid'
+             AND (e.manager_approved = 1 OR e.coach_approved = 1)`,
+        )
+        .bind(gymId)
+        .first(),
+    () =>
+      db
+        .prepare(
+          `SELECT c.id, c.name, c.fee, cu.name AS coach_name,
+                  COUNT(e.id) AS enrolled,
+                  COALESCE(SUM(CASE WHEN e.payment_status = 'paid' THEN 1 ELSE 0 END), 0) AS paid_count,
+                  COALESCE(SUM(CASE WHEN e.payment_status = 'paid' THEN e.fee ELSE 0 END), 0) AS paid_amount,
+                  COALESCE(SUM(CASE WHEN e.payment_status = 'receipt' THEN 1 ELSE 0 END), 0) AS receipt_count,
+                  COALESCE(SUM(CASE WHEN e.payment_status = 'receipt' THEN e.fee ELSE 0 END), 0) AS receipt_amount,
+                  COALESCE(SUM(CASE WHEN e.payment_status = 'unpaid' AND e.fee > 0
+                                    AND (e.manager_approved = 1 OR e.coach_approved = 1) THEN 1 ELSE 0 END), 0) AS unpaid_count,
+                  COALESCE(SUM(CASE WHEN e.payment_status = 'unpaid' AND e.fee > 0
+                                    AND (e.manager_approved = 1 OR e.coach_approved = 1) THEN e.fee ELSE 0 END), 0) AS unpaid_amount
+           FROM classes c
+           JOIN users cu ON cu.id = c.coach_id
+           LEFT JOIN enrollments e ON e.class_id = c.id
+           WHERE c.gym_id = ?
+           GROUP BY c.id
+           HAVING COUNT(e.id) > 0
+           ORDER BY paid_amount DESC, receipt_amount DESC, c.name`,
+        )
+        .bind(gymId)
+        .all(),
+    // آخرین واریزی‌ها: پرداخت آنلاین و رسید تأییدشده (برای یک ثبت‌نام فقط یکی)
+    () =>
+      db
+        .prepare(
+          `SELECT * FROM (
+             SELECT p.id AS id, 'online' AS method, p.amount AS amount, p.paid_at AS at,
+                    COALESCE(p.ref_id, '') AS ref, p.provider AS provider,
+                    u.name AS athlete_name, c.name AS class_name
+             FROM payments p
+             JOIN users u ON u.id = p.athlete_id
+             JOIN classes c ON c.id = p.class_id
+             WHERE p.gym_id = ? AND p.status = 'paid'
+             UNION ALL
+             SELECT pr.id, 'receipt', e.fee, COALESCE(pr.reviewed_at, pr.created_at), '', '',
+                    u.name, c.name
+             FROM payment_receipts pr
+             JOIN enrollments e ON e.id = pr.enrollment_id
+             JOIN users u ON u.id = pr.athlete_id
+             JOIN classes c ON c.id = pr.class_id
+             WHERE pr.gym_id = ? AND pr.status = 'approved'
+               AND NOT EXISTS (SELECT 1 FROM payments p2
+                               WHERE p2.enrollment_id = pr.enrollment_id AND p2.status = 'paid')
+           ) ORDER BY at DESC LIMIT 30`,
+        )
+        .bind(gymId, gymId)
+        .all(),
+    () =>
+      db
+        .prepare(
+          `SELECT ${paidMonth} AS month, COUNT(*) AS cnt, COALESCE(SUM(e.fee), 0) AS total
+           FROM enrollments e JOIN classes c ON c.id = e.class_id
+           WHERE c.gym_id = ? AND e.payment_status = 'paid'
+           GROUP BY month ORDER BY month DESC LIMIT 6`,
+        )
+        .bind(gymId)
+        .all(),
+  ]);
+
+  const total = Number(summaryRow?.total || 0);
+  const count = Number(summaryRow?.cnt || 0);
+  return json({
+    summary: {
+      total,
+      count,
+      average: count ? Math.round(total / count) : 0,
+      month,
+      monthTotal: Number(summaryRow?.month_total || 0),
+      monthCount: Number(summaryRow?.month_count || 0),
+      receiptCount: Number(receipts?.cnt || 0),
+      receiptTotal: Number(receipts?.total || 0),
+      unpaidCount: Number(unpaid?.cnt || 0),
+      unpaidTotal: Number(unpaid?.total || 0),
+    },
+    classes: classes.results || [],
+    recent: recent.results || [],
+    months: months.results || [],
   });
 }
 
@@ -3326,6 +3453,7 @@ export function createApp(getDb, getEnv = () => ({})) {
       if (method === 'POST' && path === '/notifications/read') return await markNotificationsRead(request, db);
 
       if (method === 'GET' && path === '/manager/overview') return await managerOverview(request, db);
+      if (method === 'GET' && path === '/manager/finance') return await managerFinance(request, db);
       if (method === 'GET' && path === '/manager/sports') return await managerSports(request, db);
       if (method === 'POST' && path === '/manager/sports') return await createGymSport(request, db);
 

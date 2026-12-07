@@ -392,7 +392,7 @@ function sessionsBox(c) {
 
 /* ---------------- shell ---------------- */
 
-const APP_VERSION = '۱.۲۰';
+const APP_VERSION = '۱.۲۱';
 
 function shell(content) {
   const u = state.me.user;
@@ -1738,6 +1738,70 @@ function coachAthleteRow(a) {
   </div>`;
 }
 
+/* ---------------- گزارش مالی باشگاه ---------------- */
+
+// «آبان ۱۴۰۵» از ماه میلادی ذخیره‌شده (YYYY-MM)
+function jalaliMonthLabel(ym) {
+  const j = isoToJalali(`${String(ym || '').slice(0, 7)}-01`);
+  return j ? `${J_MONTHS[j.jm - 1]} ${faNum(j.jy)}` : String(ym || '');
+}
+
+const providerLabel = (p) =>
+  p === 'zarinpal' ? 'زرین‌پال' : p === 'sandbox' ? 'درگاه آزمایشی' : 'درگاه بانکی';
+
+function financeStat(icon, value, label) {
+  return `<div class="stat passive">
+    <span class="ic">${icon}</span>
+    <div><b>${value}</b><small>${label}</small></div>
+  </div>`;
+}
+
+function financeClassRow(c) {
+  const paid = Number(c.paid_count) || 0;
+  const enrolled = Number(c.enrolled) || 0;
+  const notes = [];
+  if (Number(c.receipt_amount)) {
+    notes.push(`رسید در انتظار تأیید: ${money(c.receipt_amount)} (${faNum(c.receipt_count)} نفر)`);
+  }
+  if (Number(c.unpaid_amount)) {
+    notes.push(`در انتظار پرداخت: ${money(c.unpaid_amount)} (${faNum(c.unpaid_count)} نفر)`);
+  }
+  const cls = !paid ? 'soft' : paid >= enrolled ? 'ok' : 'warn';
+  return `
+  <div class="row">
+    <div class="row-main"><b>${esc(c.name)}</b>
+      <span class="sub">${esc(c.coach_name)} · شهریهٔ هر نفر ${money(c.fee)}</span>
+      ${notes.length ? `<span class="sub">${notes.join(' · ')}</span>` : ''}</div>
+    <div class="row-side">
+      <b>${money(c.paid_amount)}</b>
+      <span class="badge ${cls}">پرداخت‌شده ${faNum(paid)} از ${faNum(enrolled)}</span>
+    </div>
+  </div>`;
+}
+
+function financeTxRow(t) {
+  const online = t.method === 'online';
+  const meta = online ? providerLabel(t.provider) : 'رسید بانکی تأییدشده';
+  return `
+  <div class="row">
+    <div class="row-main"><b>${esc(t.athlete_name)}</b>
+      <span class="sub">${esc(t.class_name)} — ${meta}${t.ref ? ` — کد پیگیری ${faNum(t.ref)}` : ''}</span></div>
+    <div class="row-side">
+      <b>${money(t.amount)}</b>
+      <span class="sub">${fmtDate(t.at)}</span>
+    </div>
+  </div>`;
+}
+
+function financeMonthRow(m) {
+  return `
+  <div class="row">
+    <div class="row-main"><b>${jalaliMonthLabel(m.month)}</b>
+      <span class="sub">${faNum(m.cnt)} پرداخت</span></div>
+    <div class="row-side"><b>${money(m.total)}</b></div>
+  </div>`;
+}
+
 async function renderManager() {
   const d = await API('/manager/overview');
 
@@ -1840,6 +1904,48 @@ async function renderManager() {
     return;
   }
 
+  // صفحهٔ «گزارش مالی»: شهریه‌های واریزشده به تفکیک کلاس، ماه و آخرین واریزی‌ها
+  if (state.sub === 'mgr-finance') {
+    const f = await API('/manager/finance');
+    const s = f.summary || {};
+    const classes = f.classes || [];
+    const recent = f.recent || [];
+    const months = f.months || [];
+    app.innerHTML = shell(`
+      ${subHead('گزارش مالی باشگاه', `جمع شهریه‌های واریزشده: ${money(s.total)}`)}
+      <section class="panel">
+        <h3>شهریه‌های واریزشده</h3>
+        <div class="finance-total">${money(s.total)}</div>
+        <div class="hint">${faNum(s.count)} پرداخت ثبت‌شده${Number(s.count) ? ` — میانگین هر پرداخت ${money(s.average)}` : ''}</div>
+      </section>
+      <section class="stats">
+        ${financeStat('📅', money(s.monthTotal), `واریزی ${jalaliMonthLabel(s.month)}`)}
+        ${financeStat('🧾', money(s.receiptTotal), `${faNum(s.receiptCount)} رسید در انتظار تأیید`)}
+        ${financeStat('⏳', money(s.unpaidTotal), `${faNum(s.unpaidCount)} ثبت‌نام در انتظار پرداخت`)}
+      </section>
+      <section class="panel">
+        <h3>شهریه به تفکیک کلاس</h3>
+        ${
+          classes.length
+            ? classes.map(financeClassRow).join('')
+            : '<div class="hint block">هنوز ورزشکاری در کلاس‌ها ثبت‌نام نکرده است.</div>'
+        }
+      </section>
+      <section class="panel">
+        <h3>آخرین واریزی‌ها</h3>
+        ${recent.length ? recent.map(financeTxRow).join('') : '<div class="hint block">هنوز شهریه‌ای واریز نشده است.</div>'}
+      </section>
+      ${
+        months.length
+          ? `<section class="panel"><h3>ماه‌های گذشته</h3>${months.map(financeMonthRow).join('')}</section>`
+          : ''
+      }
+      <div class="hint">مبلغ‌ها شامل پرداخت آنلاین و رسیدهای تأییدشده است؛ رسیدهای در انتظار تأیید در بخش «ثبت‌نام‌های در انتظار تأیید شما» در پنل اصلی دیده می‌شوند.</div>`);
+    bindShell();
+    window.scrollTo({ top: 0 });
+    return;
+  }
+
   if (state.sub) {
     const pages = {
       'mgr-athletes': {
@@ -1908,6 +2014,7 @@ async function renderManager() {
       ${tile('🗓', d.counts.classes, 'کلاس', { goto: 'mgr-classes' })}
       ${tile('🏷', d.counts.sports, 'رشتهٔ ورزشی', { goto: 'mgr-sports' })}
       ${tile('⏱', d.today.length, 'کلاس امروز', { goto: 'mgr-today' })}
+      ${tile('💰', faNum(Number(d.counts.collected || 0).toLocaleString('en-US')), 'تومان شهریه واریزشده', { goto: 'mgr-finance' })}
       ${tile('📩', d.counts.pending, 'درخواست در انتظار', { goto: 'mgr-requests' })}
       ${tile('🔁', 'تبادل', 'سیاست تبادل جلسه', { goto: 'mgr-swap-policy' })}
     </section>

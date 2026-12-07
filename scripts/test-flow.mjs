@@ -791,6 +791,29 @@ async function main() {
       managerClassRows[0].payment_status === 'paid',
     JSON.stringify(managerClassRows));
 
+  // ۶.۱۰) گزارش مالی باشگاه از شهریه‌های واریزشده
+  const finance = await manager.call('/manager/finance');
+  check('مدیر گزارش مالی شهریه‌های واریزشده را می‌گیرد',
+    finance.status === 200 && Number(finance.data.summary.total) >= 800000 && Number(finance.data.summary.count) >= 2,
+    JSON.stringify(finance.data.summary));
+  const paidClassRow = (finance.data.classes || []).find((c) => Number(c.id) === Number(classF.data.id));
+  check('گزارش مالی واریزی هر کلاس را جدا نشان می‌دهد',
+    !!paidClassRow && Number(paidClassRow.paid_amount) === 500000 && Number(paidClassRow.paid_count) === 1,
+    JSON.stringify(paidClassRow));
+  check('آخرین واریزی‌ها شامل پرداخت آنلاین و رسید تأییدشده است',
+    (finance.data.recent || []).some((t) => t.method === 'online' && Number(t.amount) === 500000) &&
+      (finance.data.recent || []).some((t) => t.method === 'receipt' && Number(t.amount) === 300000),
+    JSON.stringify(finance.data.recent));
+  check('جمع ماهانهٔ گزارش مالی با واریزی‌ها می‌خواند',
+    (finance.data.months || []).length >= 1 && Number(finance.data.months[0].total) >= 800000,
+    JSON.stringify(finance.data.months));
+  const managerFinanceTile = await manager.call('/manager/overview');
+  check('کاشی پنل مدیر جمع واریزی‌ها را نشان می‌دهد',
+    Number(managerFinanceTile.data.counts.collected) === Number(finance.data.summary.total),
+    JSON.stringify(managerFinanceTile.data.counts));
+  const coachFinance = await coach1.call('/manager/finance');
+  check('مربی به گزارش مالی مدیر دسترسی ندارد', coachFinance.status === 403, coachFinance.status);
+
   // ۹) فراموشی رمز با کد پیامکی
   const resetPhone = nextPhone();
   const resetClient = new Client('reset');
@@ -887,6 +910,12 @@ async function main() {
   check('مدیر باشگاه دوم فقط دادهٔ باشگاه خودش را می‌بیند',
     otherManagerView.data.athletes.length === 0 && otherManagerView.data.counts.classes === 0,
     JSON.stringify(otherManagerView.data.counts));
+
+  const otherFinance = await manager2.call('/manager/finance');
+  check('گزارش مالی باشگاه دوم جدا و خالی است',
+    otherFinance.status === 200 && Number(otherFinance.data.summary.total) === 0 &&
+      (otherFinance.data.recent || []).length === 0,
+    JSON.stringify(otherFinance.data.summary));
 
   const managerOfFirst = await manager.call('/manager/overview');
   check('مدیر باشگاه اول آمار باشگاه خودش را می‌بیند', managerOfFirst.data.counts.coaches === 2 && managerOfFirst.data.counts.athletes >= 3,
