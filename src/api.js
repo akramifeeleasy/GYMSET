@@ -935,7 +935,7 @@ async function approveEnrollment(request, db, enrollmentId, role) {
       title: 'ثبت‌نام شما تأیید شد — پرداخت شهریه',
       body: `ثبت‌نام شما در کلاس «${row.class_name}» توسط ${by} تأیید شد؛ حالا می‌توانید شهریه را پرداخت کنید.`,
     });
-    const payReady = Number(row.coach_approved) === 1 || role === 'coach';
+    const payReady = Number(row.coach_approved) === 1 || Number(row.manager_approved) === 1 || role === 'coach' || role === 'manager';
     return json({ ok: true, completed: false, awaitingPayment: true, payReady });
   }
 
@@ -2474,9 +2474,9 @@ async function startTuitionPayment(request, db, env) {
 
   const enrollment = await enrollmentForPayment(db, user, enrollmentId);
   if (enrollment.payment_status === 'paid') throw new HttpError(409, 'شهریهٔ این کلاس قبلاً پرداخت شده است');
-  // پرداخت شهریه فقط بعد از تأیید مربی فعال می‌شود
-  if (Number(enrollment.coach_approved) !== 1) {
-    throw new HttpError(409, 'پرداخت شهریه بعد از تأیید مربی فعال می‌شود؛ هنوز مربی ثبت‌نام را تأیید نکرده است');
+  // پرداخت شهریه فقط بعد از تأیید مدیر یا مربی فعال می‌شود
+  if (Number(enrollment.coach_approved) !== 1 && Number(enrollment.manager_approved) !== 1) {
+    throw new HttpError(409, 'پرداخت شهریه بعد از تأیید مدیر یا مربی فعال می‌شود؛ هنوز هیچ‌کدام تأیید نکرده‌اند');
   }
 
   const amount = Math.max(0, Math.round(Number(enrollment.fee) || 0));
@@ -2669,9 +2669,9 @@ async function uploadPaymentReceipt(request, db) {
 
   const enrollment = await enrollmentForPayment(db, user, enrollmentId);
   if (enrollment.payment_status === 'paid') throw new HttpError(409, 'شهریهٔ این کلاس قبلاً پرداخت شده است');
-  // بارگذاری رسید هم فقط بعد از تأیید مربی ممکن است
-  if (Number(enrollment.coach_approved) !== 1) {
-    throw new HttpError(409, 'پرداخت شهریه بعد از تأیید مربی فعال می‌شود؛ هنوز مربی ثبت‌نام را تأیید نکرده است');
+  // بارگذاری رسید هم فقط بعد از تأیید مدیر یا مربی ممکن است
+  if (Number(enrollment.coach_approved) !== 1 && Number(enrollment.manager_approved) !== 1) {
+    throw new HttpError(409, 'پرداخت شهریه بعد از تأیید مدیر یا مربی فعال می‌شود؛ هنوز هیچ‌کدام تأیید نکرده‌اند');
   }
   const amount = Math.max(0, Math.round(Number(enrollment.fee) || 0));
   if (!amount) throw new HttpError(400, 'برای این کلاس شهریه‌ای ثبت نشده است؛ پرداختی لازم نیست');

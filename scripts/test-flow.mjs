@@ -652,6 +652,12 @@ async function main() {
       ),
     JSON.stringify(reservedView.data.pendingClasses));
 
+  // پرداخت تا وقتی هیچ‌کدام از مدیر یا مربی تأیید نکرده باشند ممکن نیست
+  const payBeforeApproval = await athlete5.call('/payments', { method: 'POST', body: { enrollmentId: reserved.data.enrollmentId } });
+  check('پرداخت شهریه قبل از تأیید مدیر یا مربی رد می‌شود',
+    payBeforeApproval.status === 409 && /مدیر یا مربی/.test(payBeforeApproval.data.error || ''),
+    JSON.stringify(payBeforeApproval.data));
+
   const earlyApprove = await manager.call(`/manager/enrollments/${reserved.data.enrollmentId}/approve`, { method: 'POST' });
   check('تأیید مدیر بدون پرداخت شهریه ثبت‌نام را کامل نمی‌کند',
     earlyApprove.status === 200 && earlyApprove.data.completed === false && earlyApprove.data.awaitingPayment === true,
@@ -662,10 +668,6 @@ async function main() {
     stillReserved.data.currentClass === null &&
       stillReserved.data.pendingClasses.some((e) => Number(e.class_id) === Number(classF.data.id)),
     JSON.stringify({ current: stillReserved.data.currentClass, pending: stillReserved.data.pendingClasses }));
-
-  const payBeforeCoach = await athlete5.call('/payments', { method: 'POST', body: { enrollmentId: reserved.data.enrollmentId } });
-  check('پرداخت شهریه قبل از تأیید مربی رد می‌شود',
-    payBeforeCoach.status === 409 && /مربی/.test(payBeforeCoach.data.error || ''), JSON.stringify(payBeforeCoach.data));
 
   const coachApproveF = await coach1.call(`/coach/enrollments/${reserved.data.enrollmentId}/approve`, { method: 'POST' });
   check('مربی ثبت‌نام را تأیید می‌کند و ثبت‌نام بعد از تأیید باز هم منتظر پرداخت می‌ماند',
