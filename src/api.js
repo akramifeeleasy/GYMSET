@@ -156,10 +156,21 @@ const SCHEMA = [
     read_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  // تلاش‌های ناموفق ورود، برای محدودکردن حملهٔ حدس رمز
+  `CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    phone TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
 ];
 
 const SESSION_COOKIE = 'gymset_sid';
 const SESSION_DAYS = 30;
+
+// محدودیت تلاش ورود: حداکثر ۵ تلاش ناموفق برای هر شماره یا هر IP در ۱۵ دقیقه
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_WINDOW_MINUTES = 15;
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -1274,11 +1285,58 @@ async function registerAthlete(request, db) {
   return signedIn(user, db);
 }
 
+/* محدودیت تلاش ورود ------------------------------------------------- */
+
+// همان قالب nowIso() تا مقایسهٔ رشته‌ای تاریخ در SQL درست کار کند
+function isoAgo(minutes) {
+  return new Date(Date.now() - minutes * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function requestIp(request) {
+  return String(request.headers.get('cf-connecting-ip') || request.headers.get('x-real-ip') || '').slice(0, 60);
+}
+
+async function recentLoginFailures(db, phone, ip) {
+  const windowStart = isoAgo(LOGIN_WINDOW_MINUTES);
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM login_attempts WHERE phone = ?1 AND created_at > ?2) AS byPhone,
+         (SELECT COUNT(*) FROM login_attempts WHERE ip = ?3 AND ip <> '' AND created_at > ?2) AS byIp`,
+    )
+    .bind(phone, windowStart, ip)
+    .first();
+  return { byPhone: Number(row?.byPhone || 0), byIp: Number(row?.byIp || 0) };
+}
+
+async function recordLoginFailure(db, phone, ip) {
+  await db.prepare('INSERT INTO login_attempts (phone, ip, created_at) VALUES (?, ?, ?)').bind(phone, ip, nowIso()).run();
+  // پاک‌سازی رکوردهای قدیمی تا جدول رشد نکند
+  const cutoff = isoAgo(24 * 60);
+  await db.prepare('DELETE FROM login_attempts WHERE created_at < ?').bind(cutoff).run();
+}
+
+// فقط شمارندهٔ همان شماره پاک می‌شود؛ شمارندهٔ IP تا پایان پنجره می‌ماند
+// (وگرنه یک ورود موفق از پشت NAT مشترک، سقف IP را برای مهاجم هم باز می‌کرد)
+async function clearLoginFailures(db, phone) {
+  await db.prepare('DELETE FROM login_attempts WHERE phone = ?').bind(phone).run();
+}
+
+function tooManyAttemptsError(minutes) {
+  return new HttpError(429, `تلاش‌های ناموفق زیاد بوده است؛ ${minutes} دقیقهٔ دیگر دوباره امتحان کنید`);
+}
+
 async function login(request, db) {
   const body = await readBody(request);
   const phone = normalizePhone(body.phone);
   const password = toEnDigits(String(body.password ?? '')).trim();
   if (!isValidPhone(phone) || !password) throw new HttpError(400, 'شماره موبایل و رمز را وارد کنید');
+
+  const ip = requestIp(request);
+  const failures = await recentLoginFailures(db, phone, ip);
+  if (failures.byPhone >= LOGIN_MAX_FAILURES || failures.byIp >= LOGIN_MAX_FAILURES) {
+    throw tooManyAttemptsError(LOGIN_WINDOW_MINUTES);
+  }
 
   const user = await db
     .prepare(
@@ -1287,9 +1345,13 @@ async function login(request, db) {
     )
     .bind(phone)
     .first();
-  if (!user) throw new HttpError(401, 'شماره موبایل یا رمز اشتباه است');
-  if (!(await verifyPassword(password, user.password))) throw new HttpError(401, 'شماره موبایل یا رمز اشتباه است');
 
+  if (!user || !(await verifyPassword(password, user.password))) {
+    await recordLoginFailure(db, phone, ip);
+    throw new HttpError(401, 'شماره موبایل یا رمز اشتباه است');
+  }
+
+  await clearLoginFailures(db, phone);
   return json(mePayload(user), 200, await startSession(db, user.id));
 }
 
